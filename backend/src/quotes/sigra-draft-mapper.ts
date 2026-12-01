@@ -1,5 +1,6 @@
 import type { Incoterm, Modal, QuoteKind } from '@prisma/client';
 import type { SigraAgencyProcess, SigraFullProcess } from '../sigra/sigra-process.types';
+import { money } from '../common/money';
 
 /**
  * Tradução dos dados do SIGRA em sugestões para o formulário de cotação.
@@ -56,6 +57,14 @@ export interface QuoteSigraDraft {
      * é a exceção da tarefa 49, sem decisão de negócio.
      */
     exchangeRate: number | null;
+    /**
+     * II + IPI + PIS + COFINS do SIGRA, em R$ (sem ICMS). Nunca vai direto para o campo
+     * Impostos: no legado só alguns clientes seguram impostos (Multi Mercantes 0/37,
+     * FRESNOMAQ 230/231) e lá o valor entra na moeda do processo, com ICMS.
+     */
+    taxesBrl: number | null;
+    /** `taxesBrl` convertido pela taxa do dólar do processo — só quando a moeda é USD. */
+    taxesInCurrency: number | null;
   };
   /** O que o SIGRA não tem e o operador precisa preencher. */
   missing: string[];
@@ -117,9 +126,15 @@ export function mapSigraToQuoteDraft(data: SigraFullProcess): QuoteSigraDraft {
     ).join(' / ') || null;
 
   const taxParts = [summary.vlIi, summary.vlIpi, summary.vlPis, summary.vlCofins].map(toNumber);
-  const taxes = taxParts.every((v) => v === null)
+  const taxesBrl = taxParts.every((v) => v === null)
     ? null
-    : taxParts.reduce<number>((acc, v) => acc + (v ?? 0), 0);
+    : money(taxParts.reduce<number>((acc, v) => acc + (v ?? 0), 0));
+  const currencyCode = summary.currencyCode?.trim().toUpperCase() || null;
+  const dollarRate = toNumber(summary.vlTaxaDolar);
+  const taxesInCurrency =
+    taxesBrl !== null && currencyCode === 'USD' && dollarRate
+      ? money(taxesBrl / dollarRate)
+      : null;
 
   const modal =
     modalFromSigra(summary.modalId) ?? (/awb/i.test(summary.tipoConhecimento ?? '') ? 'AIR' : null);
@@ -142,7 +157,7 @@ export function mapSigraToQuoteDraft(data: SigraFullProcess): QuoteSigraDraft {
       commodityDescription,
       cost: toNumber(summary.vlFobExt),
       freight: toNumber(summary.vlFreteExt),
-      taxes,
+      taxes: null,
       reference: referenceFor(summary.codigo, summary.id),
       clientId: null,
       currencyId: null,
@@ -152,7 +167,7 @@ export function mapSigraToQuoteDraft(data: SigraFullProcess): QuoteSigraDraft {
     },
     keys: {
       clientDocument: digits(summary.clientDocument),
-      currencyCode: summary.currencyCode?.trim().toUpperCase() || null,
+      currencyCode,
       originLocode: /^[A-Z]{5}$/.test(locode) ? locode : null,
       destinationCountryName: null,
     },
@@ -166,7 +181,9 @@ export function mapSigraToQuoteDraft(data: SigraFullProcess): QuoteSigraDraft {
       origin: summary.localEmbarque,
       destination: null,
       exporterName: additions[0]?.nome ?? null,
-      exchangeRate: toNumber(summary.vlTaxaDolar),
+      exchangeRate: dollarRate,
+      taxesBrl,
+      taxesInCurrency,
     },
     missing,
   };
@@ -226,6 +243,8 @@ export function mapSigraAgencyToQuoteDraft(agency: SigraAgencyProcess): QuoteSig
       destination: [agency.destination, agency.finalDestination].filter(Boolean).join(' → ') || null,
       exporterName: null,
       exchangeRate: null,
+      taxesBrl: null,
+      taxesInCurrency: null,
     },
     missing,
   };

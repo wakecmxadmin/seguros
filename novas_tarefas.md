@@ -109,6 +109,15 @@
   **Falta:** rodar `npm run sigra:test -- 1935396` e `-- 1921824` (só o usuário) para validar as
   consultas novas contra o SIGRA real; aplicar as migrações no deploy. Fila de processos com flag de
   seguro sem cotação ficou de fora (item 6, não aprovado).
+  — 01/12/2026: **smoke test rodado pelo usuário no 1935396 (Multi Mercantes) — OK.** Migrações já
+  estavam aplicadas (deploy de 19/11). Conferido com o legado: cliente (CNPJ), moeda, modal, frete, BL e
+  embarque batem; custo 131.580,64 × 131.580,65 digitado no legado; peso (48.654 kg) e porto (CNNSA)
+  vêm do SIGRA onde o legado tinha 0/"Outro"; navio segue manual. **Bug corrigido:** os impostos
+  (II+IPI+PIS+COFINS, em **R$**) iam direto para o campo Impostos de uma cotação em **US$** — R$ 354 mil
+  inflando a I.S. de um cliente que não segura impostos (Multi Mercantes 0/37 no legado, FRESNOMAQ
+  230/231). Agora viram informação no painel, convertidos pela taxa do processo (só USD), com botão
+  "Usar no campo Impostos" e aviso de que não incluem ICMS (o legado inclui). **A conferir na tela:**
+  descrição da mercadoria concatena os 23 itens (legado: "LÂMPADAS / PAINEL LED").
 
 - [x] **54.** **Inserir "Cadastro de Seguradora"** (demanda do cliente, 03/11/2026). — Cadastros →
   Seguro → **Seguradoras**, que abre o cadastro unificado de Empresas restrito ao papel Seguradora,

@@ -40,6 +40,8 @@ export interface SigraDraft {
     destination: string | null;
     exporterName: string | null;
     exchangeRate: number | null;
+    taxesBrl: number | null;
+    taxesInCurrency: number | null;
   };
   missing: string[];
 }
@@ -68,7 +70,6 @@ function applyDraft(set: SetValue, values: QuoteFormValues, draft: SigraDraft) {
   if (s.commodityDescription) set('commodityDescription', s.commodityDescription);
   if (s.cost !== null) set('cost', formatMoney(s.cost));
   if (s.freight !== null) set('freight', formatMoney(s.freight));
-  if (s.taxes !== null) set('taxes', formatMoney(s.taxes));
   if (s.originCountryId) set('originCountryId', s.originCountryId);
   if (s.originPortId) set('originPortId', s.originPortId);
   if (s.destinationCountryId) set('destinationCountryId', s.destinationCountryId);
@@ -143,6 +144,33 @@ export function SigraPullPanel({ values, linked, set, onLinked }: SigraPullPanel
               </div>
             ))}
         </dl>
+        {i.taxesBrl !== null && i.taxesBrl > 0 && (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
+            <p className="text-muted-foreground">
+              Impostos no SIGRA (II, IPI, PIS e COFINS, <strong>sem ICMS</strong>):{' '}
+              <span className="tabular text-foreground">R$ {formatMoney(i.taxesBrl)}</span>
+              {i.taxesInCurrency !== null && (
+                <>
+                  {' '}≈ <span className="tabular text-foreground">US$ {formatMoney(i.taxesInCurrency)}</span>
+                </>
+              )}
+              . Só entra na cotação se o cliente segura impostos.
+            </p>
+            {i.taxesInCurrency !== null && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  set('taxes', formatMoney(i.taxesInCurrency!));
+                  toast.success('Impostos preenchidos. Some o ICMS se o cliente também o segura.');
+                }}
+              >
+                Usar no campo Impostos
+              </Button>
+            )}
+          </div>
+        )}
         {linked.missing.length > 0 && (
           <p className="mt-2 flex items-start gap-1.5 text-warning">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />

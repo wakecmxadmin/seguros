@@ -93,10 +93,30 @@ describe('mapSigraToQuoteDraft (importação)', () => {
   it('valores e chegada', () => {
     expect(draft.suggestion.cost).toBe(12345.67);
     expect(draft.suggestion.freight).toBe(820);
-    expect(draft.suggestion.taxes).toBe(160);
     expect(draft.info.arrivalDate).toBe('2026-11-11');
     expect(draft.info.documentNumber).toBe('HRY26900757');
     expect(draft.missing).toEqual([]);
+  });
+
+  it('impostos do SIGRA (R$) não preenchem o campo — só viram informação convertida', () => {
+    // Processo real 1935396: II+IPI+PIS+COFINS = R$ 354.484,87, câmbio 5,6143, cliente não segura impostos.
+    const real = mapSigraToQuoteDraft({
+      summary: summary({
+        vlTaxaDolar: '5.61430', vlIi: '145242.94', vlIpi: '101757.68', vlPis: '19209.95', vlCofins: '88274.30',
+      }),
+      additions: [], items: [], containers: [],
+    });
+    expect(real.suggestion.taxes).toBeNull();
+    expect(real.info.taxesBrl).toBe(354484.87);
+    expect(real.info.taxesInCurrency).toBe(63139.64);
+  });
+
+  it('não converte impostos quando a moeda não é USD', () => {
+    const eur = mapSigraToQuoteDraft({
+      summary: summary({ currencyCode: 'EUR' }), additions: [], items: [], containers: [],
+    });
+    expect(eur.info.taxesBrl).toBe(160);
+    expect(eur.info.taxesInCurrency).toBeNull();
   });
 
   it('cai no tipo de conhecimento quando o modal não vem', () => {
