@@ -17,6 +17,7 @@ import {
   toPayload,
   useQuoteCalculation,
   usePayableDiscountDefault,
+  useClientDefaults,
   type QuoteFormValues,
 } from './useQuoteForm';
 import { StepIdentification } from './steps/StepIdentification';
@@ -159,6 +160,8 @@ export default function QuoteForm() {
 
   // Só na criação: preenche o agravo conforme o ramo, a partir dos Parâmetros.
   usePayableDiscountDefault(values, set, !isEditing);
+  // Só na criação: ao escolher o cliente, aplica o perfil dele (última cotação).
+  const clientProfile = useClientDefaults(values, set, !isEditing);
 
   const { result, calculating } = useQuoteCalculation(values);
 
@@ -284,6 +287,7 @@ export default function QuoteForm() {
 
   return (
     <Page
+      fluid
       title={
         isEditing
           ? `Cotação ${existing?.number}`
@@ -321,7 +325,7 @@ export default function QuoteForm() {
         </div>
       }
     >
-      <div className={cn('grid gap-6', !isCommunicationStep && 'lg:grid-cols-[1fr_300px]')}>
+      <div className={cn('grid gap-6', !isCommunicationStep && 'lg:grid-cols-[minmax(0,1fr)_360px]')}>
         <div className="min-w-0">
           {/* Etapas */}
           <nav className="mb-5 flex flex-wrap gap-1 border-b border-border">
@@ -343,7 +347,7 @@ export default function QuoteForm() {
                     className={cn(
                       'grid h-5 w-5 place-items-center rounded-full text-[11px]',
                       active
-                        ? 'bg-navy text-white'
+                        ? 'bg-navy text-accent-foreground'
                         : done
                           ? 'bg-success/15 text-success'
                           : 'bg-muted text-muted-foreground',
@@ -379,7 +383,10 @@ export default function QuoteForm() {
                 result={result}
                 initialLabels={{
                   client: existing?.client?.tradeName ?? existing?.client?.legalName ?? null,
-                  partner: existing?.partner?.tradeName ?? existing?.partner?.legalName ?? null,
+                  partner:
+                    existing?.partner?.tradeName ??
+                    existing?.partner?.legalName ??
+                    clientProfile.partnerLabel,
                 }}
                 isEditing={isEditing}
                 sigraDraft={sigraDraft}
@@ -411,7 +418,9 @@ export default function QuoteForm() {
         </div>
 
         {!isCommunicationStep && (
-          <div className="lg:sticky lg:top-8 lg:self-start">
+          // Coluna lateral fixa como um todo, com rolagem própria: o card do SIGRA
+          // pode passar da altura da tela (lista de documentos longa).
+          <div className="lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto lg:pb-1 [scrollbar-width:thin]">
             <QuoteSummary result={result} calculating={calculating} currencyCode={currencyCode} />
             {isEditing && <SigraOverviewCard quoteId={id!} />}
           </div>

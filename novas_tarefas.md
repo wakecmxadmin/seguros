@@ -118,6 +118,21 @@
   230/231). Agora viram informação no painel, convertidos pela taxa do processo (só USD), com botão
   "Usar no campo Impostos" e aviso de que não incluem ICMS (o legado inclui). **A conferir na tela:**
   descrição da mercadoria concatena os 23 itens (legado: "LÂMPADAS / PAINEL LED").
+  — 01/12/2026 (2): **perfil de cotação do cliente.** Teste na tela mostrou que o SIGRA preenche o que
+  é do processo, mas apólice, parceiro, cobertura, taxas, coberturas acessórias, impostos segurados,
+  comissões e cidade de destino ficavam vazios (prêmio 0). No legado esses campos se repetem em
+  98–100 % dos processos do mesmo cliente. Novo `Company.quoteDefaults` (por ramo; migração
+  `20261201120000_company_quote_defaults`), sempre o retrato da **última cotação salva**; aplicado ao
+  escolher o cliente numa cotação nova (`GET /quotes/client-defaults`, `useClientDefaults`). Semeado
+  do processo mais recente de cada cliente no legado: `npm run seed:client-defaults` (simulação) /
+  `-- --apply`. Inclui o **prêmio mínimo** do cliente (`vlPremioMinimoCliente`, ver tarefas 7 e 36).
+  SIGRA: **ICMS** por item (`imp_adicao_item.vl_icms`, consulta isolada e tolerante a erro — não
+  conferida com dado real); **impostos preenchidos só quando o perfil diz que o cliente segura**, e só
+  os que ele segura, convertidos pelo câmbio do processo; destino **Brasil** na importação; porto fora
+  do catálogo é **cadastrado pelo UN/LOCODE**; descrição limitada a 3 itens. 129 testes passam.
+  **Falta:** deploy + rodar a semeadura; repetir o smoke test (ICMS) e conferir a cotação na tela;
+  validar impostos convertidos × legado num cliente que segura (Farm Direct/Kalay) — o legado pode
+  ter usado outra taxa de conversão.
 
 - [x] **54.** **Inserir "Cadastro de Seguradora"** (demanda do cliente, 03/11/2026). — Cadastros →
   Seguro → **Seguradoras**, que abre o cadastro unificado de Empresas restrito ao papel Seguradora,

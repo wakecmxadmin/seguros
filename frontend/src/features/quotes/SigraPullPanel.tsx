@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, Download, Link2 } from 'lucide-react';
+import { AlertTriangle, Download, Link2, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Field } from '@/components/ui/field';
@@ -28,6 +28,10 @@ export interface SigraDraft {
     originCountryId: string | null;
     originPortId: string | null;
     destinationCountryId: string | null;
+    originCityName: string | null;
+    destinationCityName: string | null;
+    destinationStateName: string | null;
+    departureForecast: string | null;
   };
   info: {
     clientName: string | null;
@@ -40,8 +44,19 @@ export interface SigraDraft {
     destination: string | null;
     exporterName: string | null;
     exchangeRate: number | null;
-    taxesBrl: number | null;
-    taxesInCurrency: number | null;
+    currencyCode: string | null;
+    processRate: number | null;
+    taxes: {
+      ii: number | null;
+      ipi: number | null;
+      pis: number | null;
+      cofins: number | null;
+      icms: number | null;
+      totalBrl: number;
+      totalInCurrency: number | null;
+    } | null;
+    /** O campo Impostos veio preenchido porque o perfil do cliente segura impostos. */
+    taxesFromProfile: boolean;
   };
   missing: string[];
 }
@@ -70,9 +85,16 @@ function applyDraft(set: SetValue, values: QuoteFormValues, draft: SigraDraft) {
   if (s.commodityDescription) set('commodityDescription', s.commodityDescription);
   if (s.cost !== null) set('cost', formatMoney(s.cost));
   if (s.freight !== null) set('freight', formatMoney(s.freight));
+  if (s.taxes !== null) set('taxes', formatMoney(s.taxes));
   if (s.originCountryId) set('originCountryId', s.originCountryId);
   if (s.originPortId) set('originPortId', s.originPortId);
   if (s.destinationCountryId) set('destinationCountryId', s.destinationCountryId);
+  if (s.originCityName && !values.originCityName.trim()) set('originCityName', s.originCityName);
+  if (s.destinationCityName && !values.destinationCityName.trim())
+    set('destinationCityName', s.destinationCityName);
+  if (s.destinationStateName && !values.destinationStateName.trim())
+    set('destinationStateName', s.destinationStateName);
+  if (s.departureForecast) set('departureForecast', s.departureForecast);
   if (s.reference && !values.reference.trim()) set('reference', s.reference);
 }
 
@@ -144,32 +166,13 @@ export function SigraPullPanel({ values, linked, set, onLinked }: SigraPullPanel
               </div>
             ))}
         </dl>
-        {i.taxesBrl !== null && i.taxesBrl > 0 && (
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
-            <p className="text-muted-foreground">
-              Impostos no SIGRA (II, IPI, PIS e COFINS, <strong>sem ICMS</strong>):{' '}
-              <span className="tabular text-foreground">R$ {formatMoney(i.taxesBrl)}</span>
-              {i.taxesInCurrency !== null && (
-                <>
-                  {' '}≈ <span className="tabular text-foreground">US$ {formatMoney(i.taxesInCurrency)}</span>
-                </>
-              )}
-              . Só entra na cotação se o cliente segura impostos.
-            </p>
-            {i.taxesInCurrency !== null && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  set('taxes', formatMoney(i.taxesInCurrency!));
-                  toast.success('Impostos preenchidos. Some o ICMS se o cliente também o segura.');
-                }}
-              >
-                Usar no campo Impostos
-              </Button>
-            )}
-          </div>
+        {i.taxes && (
+          <SigraTaxesNote
+            taxes={i.taxes}
+            currencyCode={i.currencyCode}
+            fromProfile={i.taxesFromProfile}
+            set={set}
+          />
         )}
         {linked.missing.length > 0 && (
           <p className="mt-2 flex items-start gap-1.5 text-warning">
@@ -209,11 +212,15 @@ export function SigraPullPanel({ values, linked, set, onLinked }: SigraPullPanel
             : 'Preenche cliente, moeda, incoterm, valores, peso, NCM e invoice — confira tudo antes de salvar.'
         }
       >
-        <div className="flex gap-2">
+        {/* Barra de pesquisa: lupa à esquerda e o botão encaixado na ponta do campo. */}
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             id="sigra-process-id"
+            type="search"
             inputMode="numeric"
-            placeholder="Nº do processo SIGRA (7 dígitos)"
+            autoComplete="off"
+            placeholder="Buscar processo no SIGRA (7 dígitos)"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
@@ -222,19 +229,70 @@ export function SigraPullPanel({ values, linked, set, onLinked }: SigraPullPanel
                 pull.mutate(input.trim());
               }
             }}
+            className="tabular pl-9 pr-[92px] [&::-webkit-search-cancel-button]:hidden"
           />
           <Button
             type="button"
-            variant="outline"
+            size="sm"
+            variant="ghost"
             loading={pull.isPending && pull.variables === input.trim()}
             disabled={!input.trim()}
             onClick={() => pull.mutate(input.trim())}
+            className="absolute right-1 top-1/2 h-8 -translate-y-1/2 bg-navy/10 px-3.5 font-semibold text-navy hover:bg-navy/20 hover:text-navy disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
           >
-            <Download className="h-4 w-4" />
             Buscar
           </Button>
         </div>
       </Field>
+    </div>
+  );
+}
+
+/**
+ * Impostos do SIGRA. Só entram na cotação quando o cliente segura impostos — o
+ * perfil dele decide (no legado, Multi Mercantes 0 de 37 processos, FRESNOMAQ 230
+ * de 231). Sem perfil, o operador decide pelo botão.
+ */
+function SigraTaxesNote({
+  taxes,
+  currencyCode,
+  fromProfile,
+  set,
+}: {
+  taxes: NonNullable<SigraDraft['info']['taxes']>;
+  currencyCode: string | null;
+  fromProfile: boolean;
+  set: SetValue;
+}) {
+  const missingIcms = taxes.icms === null;
+  return (
+    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
+      <p className="text-muted-foreground">
+        {fromProfile ? 'Impostos preenchidos pelo perfil do cliente' : 'Impostos no SIGRA'}:{' '}
+        <span className="tabular text-foreground">R$ {formatMoney(taxes.totalBrl)}</span>
+        {taxes.totalInCurrency !== null && !fromProfile && (
+          <>
+            {' '}≈ <span className="tabular text-foreground">{currencyCode ?? ''} {formatMoney(taxes.totalInCurrency)}</span>
+          </>
+        )}
+        {missingIcms && ' (sem ICMS)'}
+        {fromProfile
+          ? ', só os que o cliente segura, convertidos pelo câmbio do processo.'
+          : '. Só entra na cotação se o cliente segura impostos.'}
+      </p>
+      {!fromProfile && taxes.totalInCurrency !== null && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            set('taxes', formatMoney(taxes.totalInCurrency!));
+            toast.success('Impostos preenchidos com o total do SIGRA.');
+          }}
+        >
+          Usar no campo Impostos
+        </Button>
+      )}
     </div>
   );
 }

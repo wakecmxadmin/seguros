@@ -210,7 +210,7 @@ export function UserDialog({ user, onClose }: UserDialogProps) {
                           >
                             <span
                               className={`mt-px grid h-4 w-4 shrink-0 place-items-center rounded border transition-colors ${
-                                selected ? 'border-teal bg-teal text-white' : 'border-border-strong'
+                                selected ? 'border-teal bg-teal text-accent-foreground' : 'border-border-strong'
                               }`}
                             >
                               {selected && <Check className="h-3 w-3" strokeWidth={3} />}

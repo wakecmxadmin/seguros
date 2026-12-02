@@ -23,7 +23,11 @@ export interface QuoteSigraDraft {
     /** Valor da mercadoria na moeda do processo (importação: FOB estrangeiro). */
     cost: number | null;
     freight: number | null;
-    /** Soma II + IPI + PIS + COFINS — conferir antes de usar. */
+    /**
+     * Impostos na moeda do processo. O mapper sempre devolve `null`: quem preenche é o
+     * `QuotesService`, e só quando o perfil do cliente diz que ele segura impostos
+     * (ver `taxesInCurrency`).
+     */
     taxes: number | null;
     /** "<código Pinho>  <id SIGRA>", o formato que a referência já usa no legado. */
     reference: string | null;
@@ -33,6 +37,11 @@ export interface QuoteSigraDraft {
     originCountryId: string | null;
     originPortId: string | null;
     destinationCountryId: string | null;
+    originCityName: string | null;
+    destinationCityName: string | null;
+    destinationStateName: string | null;
+    /** Exportação: previsão de saída = data de embarque do agenciamento. */
+    departureForecast: string | null;
   };
   /** Chaves para resolver os ids acima — não vão para o formulário. */
   keys: {
@@ -40,6 +49,12 @@ export interface QuoteSigraDraft {
     currencyCode: string | null;
     originLocode: string | null;
     destinationCountryName: string | null;
+    /** Importação: o destino é sempre o Brasil. */
+    destinationCountryIso2: string | null;
+    /** Exportação: a origem é sempre o Brasil. */
+    originCountryIso2: string | null;
+    /** Nome do porto de embarque (`"CNNSA - NANSHA"` → `"NANSHA"`), para cadastrá-lo se faltar. */
+    originPortName: string | null;
   };
   /** Só informativo — exibir ao operador, nunca gravar direto num campo. */
   info: {
@@ -57,17 +72,80 @@ export interface QuoteSigraDraft {
      * é a exceção da tarefa 49, sem decisão de negócio.
      */
     exchangeRate: number | null;
+    /** Moeda da fatura (ISO) e o câmbio dela no processo — usados para converter os impostos. */
+    currencyCode: string | null;
+    processRate: number | null;
     /**
-     * II + IPI + PIS + COFINS do SIGRA, em R$ (sem ICMS). Nunca vai direto para o campo
-     * Impostos: no legado só alguns clientes seguram impostos (Multi Mercantes 0/37,
-     * FRESNOMAQ 230/231) e lá o valor entra na moeda do processo, com ICMS.
+     * Impostos do processo no SIGRA, em R$. No legado só alguns clientes seguram impostos
+     * (Multi Mercantes 0/37 processos, FRESNOMAQ 230/231) e o valor entra na moeda do
+     * processo — por isso a conversão pela taxa do próprio processo.
      */
-    taxesBrl: number | null;
-    /** `taxesBrl` convertido pela taxa do dólar do processo — só quando a moeda é USD. */
-    taxesInCurrency: number | null;
+    taxes: SigraTaxes | null;
+    /** `true` quando o campo Impostos foi preenchido pelo perfil do cliente. */
+    taxesFromProfile: boolean;
   };
   /** O que o SIGRA não tem e o operador precisa preencher. */
   missing: string[];
+}
+
+export interface SigraTaxes {
+  ii: number | null;
+  ipi: number | null;
+  pis: number | null;
+  cofins: number | null;
+  /** `null` quando a consulta do ICMS por item não trouxe valor. */
+  icms: number | null;
+  totalBrl: number;
+  /** Total convertido para a moeda do processo (`processRate`). */
+  totalInCurrency: number | null;
+}
+
+export type TaxFlags = Record<'ii' | 'ipi' | 'pis' | 'cofins' | 'icms', boolean>;
+
+/**
+ * Soma só os impostos que o cliente segura e converte de R$ para a moeda do processo.
+ * `null` quando nenhum está marcado ou não há câmbio.
+ */
+export function taxesInCurrency(
+  taxes: SigraTaxes | null,
+  flags: TaxFlags,
+  processRate: number | null,
+): number | null {
+  if (!taxes || !processRate) return null;
+  const keys = (Object.keys(flags) as Array<keyof TaxFlags>).filter((k) => flags[k]);
+  if (keys.length === 0) return null;
+  const brl = keys.reduce((acc, k) => acc + (taxes[k] ?? 0), 0);
+  return money(brl / processRate);
+}
+
+/**
+ * Câmbio da moeda da fatura no processo (R$ por unidade): `vl_fob` ÷ `vl_fob_ext`.
+ * Vale para qualquer moeda — no 1935396 dá 5,6143, igual à `vl_taxa_dolar`. Sem os
+ * dois valores, cai na taxa do dólar quando a moeda é USD.
+ */
+export function processRateOf(
+  fobBrl: number | null,
+  fobForeign: number | null,
+  currencyCode: string | null,
+  dollarRate: number | null,
+): number | null {
+  if (fobBrl && fobForeign) return fobBrl / fobForeign;
+  return currencyCode === 'USD' ? dollarRate : null;
+}
+
+/** `"SANTIAGO DE CHILE"` → `"Santiago De Chile"`; vazio → `null`. */
+function cityFromText(text: string | null | undefined): string | null {
+  const t = text?.trim();
+  if (!t) return null;
+  return t.toLowerCase().replace(/(^|[\s-])(\p{L})/gu, (_, sep: string, ch: string) => sep + ch.toUpperCase());
+}
+
+/** No máximo três itens distintos — a lista completa da DUIMP não cabe num certificado. */
+export function summarizeItems(names: string[]): string | null {
+  const distinct = Array.from(new Set(names.map((n) => n.trim()).filter(Boolean)));
+  if (distinct.length === 0) return null;
+  if (distinct.length <= 3) return distinct.join(' / ');
+  return `${distinct.slice(0, 3).join(' / ')} e mais ${distinct.length - 3} itens`;
 }
 
 /** `global.sx_modal.id` → nosso `Modal`. 5 ("Meios próprios") não tem equivalente. */
@@ -120,25 +198,38 @@ export function mapSigraToQuoteDraft(data: SigraFullProcess): QuoteSigraDraft {
   }
 
   const ncm = additions[0]?.ncm ?? null;
-  const commodityDescription =
-    Array.from(
-      new Set(items.map((item) => item.denominacao).filter((v): v is string => Boolean(v))),
-    ).join(' / ') || null;
+  const commodityDescription = summarizeItems(
+    items.map((item) => item.denominacao).filter((v): v is string => Boolean(v)),
+  );
 
-  const taxParts = [summary.vlIi, summary.vlIpi, summary.vlPis, summary.vlCofins].map(toNumber);
-  const taxesBrl = taxParts.every((v) => v === null)
-    ? null
-    : money(taxParts.reduce<number>((acc, v) => acc + (v ?? 0), 0));
   const currencyCode = summary.currencyCode?.trim().toUpperCase() || null;
   const dollarRate = toNumber(summary.vlTaxaDolar);
-  const taxesInCurrency =
-    taxesBrl !== null && currencyCode === 'USD' && dollarRate
-      ? money(taxesBrl / dollarRate)
-      : null;
+  const processRate = processRateOf(
+    toNumber(summary.vlFob), toNumber(summary.vlFobExt), currencyCode, dollarRate,
+  );
+  const parts = {
+    ii: toNumber(summary.vlIi),
+    ipi: toNumber(summary.vlIpi),
+    pis: toNumber(summary.vlPis),
+    cofins: toNumber(summary.vlCofins),
+    icms: toNumber(data.icmsTotal),
+  };
+  const hasTaxes = Object.values(parts).some((v) => v !== null && v !== 0);
+  const allFlags: TaxFlags = { ii: true, ipi: true, pis: true, cofins: true, icms: true };
+  const taxes: SigraTaxes | null = hasTaxes
+    ? {
+        ...parts,
+        totalBrl: money(Object.values(parts).reduce<number>((acc, v) => acc + (v ?? 0), 0)),
+        totalInCurrency: null,
+      }
+    : null;
+  if (taxes) taxes.totalInCurrency = taxesInCurrency(taxes, allFlags, processRate);
 
   const modal =
     modalFromSigra(summary.modalId) ?? (/awb/i.test(summary.tipoConhecimento ?? '') ? 'AIR' : null);
-  const locode = summary.localEmbarque?.split(' - ')[0]?.trim().toUpperCase() ?? '';
+  const [locodePart, ...portNameParts] = (summary.localEmbarque ?? '').split(' - ');
+  const locode = locodePart?.trim().toUpperCase() ?? '';
+  const originPortName = portNameParts.join(' - ').trim() || null;
 
   const missing: string[] = [];
   if (!summary.clientDocument) missing.push('Cliente');
@@ -164,12 +255,19 @@ export function mapSigraToQuoteDraft(data: SigraFullProcess): QuoteSigraDraft {
       originCountryId: null,
       originPortId: null,
       destinationCountryId: null,
+      originCityName: null,
+      destinationCityName: null,
+      destinationStateName: null,
+      departureForecast: null,
     },
     keys: {
       clientDocument: digits(summary.clientDocument),
       currencyCode,
       originLocode: /^[A-Z]{5}$/.test(locode) ? locode : null,
       destinationCountryName: null,
+      destinationCountryIso2: 'BR',
+      originCountryIso2: null,
+      originPortName,
     },
     info: {
       clientName: summary.clientName,
@@ -182,8 +280,10 @@ export function mapSigraToQuoteDraft(data: SigraFullProcess): QuoteSigraDraft {
       destination: null,
       exporterName: additions[0]?.nome ?? null,
       exchangeRate: dollarRate,
-      taxesBrl,
-      taxesInCurrency,
+      currencyCode,
+      processRate,
+      taxes,
+      taxesFromProfile: false,
     },
     missing,
   };
@@ -199,6 +299,11 @@ export function mapSigraAgencyToQuoteDraft(agency: SigraAgencyProcess): QuoteSig
   const destinationParts = agency.destination?.split(' - ') ?? [];
   const destinationCountryName =
     destinationParts.length > 1 ? destinationParts[destinationParts.length - 1].trim() : null;
+
+  // "CURITIBA VIA GUARULHOS" → "Curitiba"; "SANTIAGO DE CHILE - Chile" → "Santiago De Chile".
+  const originCityName = cityFromText(agency.origin?.split(/\s+VIA\s+|\s+-\s+/i)[0]);
+  const destinationCityName =
+    destinationParts.length > 1 ? cityFromText(destinationParts.slice(0, -1).join(' - ')) : null;
 
   const missing = ['Valor da mercadoria', 'Frete'];
   if (!agency.clientDocument) missing.unshift('Cliente');
@@ -223,12 +328,19 @@ export function mapSigraAgencyToQuoteDraft(agency: SigraAgencyProcess): QuoteSig
       originCountryId: null,
       originPortId: null,
       destinationCountryId: null,
+      originCityName,
+      destinationCityName,
+      destinationStateName: null,
+      departureForecast: agency.departureDate,
     },
     keys: {
       clientDocument: digits(agency.clientDocument),
       currencyCode: null,
       originLocode: null,
       destinationCountryName,
+      destinationCountryIso2: null,
+      originCountryIso2: 'BR',
+      originPortName: null,
     },
     info: {
       clientName: agency.clientName,
@@ -243,8 +355,10 @@ export function mapSigraAgencyToQuoteDraft(agency: SigraAgencyProcess): QuoteSig
       destination: [agency.destination, agency.finalDestination].filter(Boolean).join(' → ') || null,
       exporterName: null,
       exchangeRate: null,
-      taxesBrl: null,
-      taxesInCurrency: null,
+      currencyCode: null,
+      processRate: null,
+      taxes: null,
+      taxesFromProfile: false,
     },
     missing,
   };

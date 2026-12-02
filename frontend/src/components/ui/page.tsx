@@ -9,6 +9,8 @@ interface PageProps {
   children: ReactNode;
   /** Telas com tabelas largas (muitas colunas) podem pedir mais espaço horizontal. */
   wide?: boolean;
+  /** Mais largura útil e margens laterais menores — telas de trabalho densas (ex.: cotação). */
+  fluid?: boolean;
   /** Caminho de volta, para telas que se chega a partir de outra (ex.: Configurações). */
   backTo?: string;
   /** Rótulo do link de volta. */
@@ -22,11 +24,18 @@ export function Page({
   actions,
   children,
   wide,
+  fluid,
   backTo,
   backLabel,
 }: PageProps) {
   return (
-    <div className={`mx-auto ${wide ? 'max-w-[1680px]' : 'max-w-[1400px]'} px-6 py-8 lg:px-8`}>
+    <div
+      className={
+        fluid
+          ? 'mx-auto max-w-[1560px] px-5 py-7 lg:px-7'
+          : `mx-auto ${wide ? 'max-w-[1680px]' : 'max-w-[1400px]'} px-6 py-8 lg:px-8`
+      }
+    >
       <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
           {backTo && (

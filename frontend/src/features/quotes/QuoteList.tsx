@@ -1,12 +1,25 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Plus, Search } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  ChevronDown,
+  Plus,
+  Search,
+} from 'lucide-react';
 import { Page } from '@/components/ui/page';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { DataTable, type Column } from '@/components/ui/table';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { EmptyState, Loading, LoadError } from '@/components/ui/states';
 import { api, errorMessage } from '@/lib/api';
 import { formatDate, formatMoney } from '@/lib/format';
@@ -44,14 +57,15 @@ const STATUS_STYLE = {
   FINAL: { variant: 'final' as const, accent: 'hsl(var(--status-final))' },
 };
 
-const POSITION_VARIANT: Record<string, 'neutral' | 'success' | 'warning' | 'danger'> = {
-  OPEN_PROPOSAL: 'warning',
-  APPROVED: 'success',
-  REJECTED: 'danger',
-  PENDING: 'warning',
-  FOLLOW_UP: 'neutral',
-  CANCELED: 'neutral',
+/** Posição comercial como texto colorido ao lado do badge de status — mantém a linha única. */
+const POSITION_TEXT: Record<string, string> = {
+  OPEN_PROPOSAL: 'text-warning',
+  APPROVED: 'text-success',
+  REJECTED: 'text-danger',
+  PENDING: 'text-warning',
 };
+
+const KIND_SHORT = { IMPORT: 'Imp', EXPORT: 'Exp' } as const;
 
 export default function QuoteList() {
   const { can } = useAuth();
@@ -91,43 +105,54 @@ export default function QuoteList() {
     {
       key: 'number',
       header: 'Processo',
-      width: '110px',
+      width: '84px',
+      render: (row) => <span className="tabular font-medium">{row.number}</span>,
+    },
+    {
+      key: 'issueDate',
+      header: 'Emissão',
+      width: '92px',
       render: (row) => (
-        <div>
-          <span className="tabular block font-medium text-foreground">{row.number}</span>
-          <span className="block text-[12px] text-muted-foreground">{formatDate(row.issueDate)}</span>
-        </div>
+        <span className="tabular text-muted-foreground">{formatDate(row.issueDate)}</span>
       ),
     },
     {
       key: 'reference',
       header: 'Referência',
       width: '120px',
-      render: (row) => row.reference || <span className="text-muted-foreground">—</span>,
+      render: (row) =>
+        row.reference ? (
+          <span className="block max-w-[120px] truncate" title={row.reference}>
+            {row.reference}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        ),
     },
     {
       key: 'client',
       header: 'Cliente',
-      render: (row) => (
-        <div className="min-w-0">
-          <span className="block truncate text-foreground">
-            {row.client.tradeName || row.client.legalName}
+      render: (row) => {
+        const client = row.client.tradeName || row.client.legalName;
+        const partner = row.partner && (row.partner.tradeName || row.partner.legalName);
+        return (
+          <span
+            className="block max-w-[260px] truncate"
+            title={partner ? `${client} — via ${partner}` : client}
+          >
+            {client}
           </span>
-          {row.partner && (
-            <span className="block truncate text-[12px] text-muted-foreground">
-              via {row.partner.tradeName || row.partner.legalName}
-            </span>
-          )}
-        </div>
-      ),
+        );
+      },
     },
     {
       key: 'insurer',
       header: 'Seguradora',
-      width: '160px',
       render: (row) =>
         row.insurer ? (
-          <span className="block truncate">{row.insurer.tradeName || row.insurer.legalName}</span>
+          <span className="block max-w-[150px] truncate">
+            {row.insurer.tradeName || row.insurer.legalName}
+          </span>
         ) : (
           <span className="text-muted-foreground">—</span>
         ),
@@ -135,36 +160,35 @@ export default function QuoteList() {
     {
       key: 'kind',
       header: 'Tipo',
-      width: '130px',
       render: (row) => (
-        <span>
-          {QuoteKind[row.kind]}
-          <span className="block text-[12px] text-muted-foreground">{Modal[row.modal]}</span>
+        <span title={`${QuoteKind[row.kind]} · ${Modal[row.modal]}`}>
+          {KIND_SHORT[row.kind]}
+          <span className="text-muted-foreground"> · {Modal[row.modal]}</span>
         </span>
       ),
     },
     {
       key: 'status',
       header: 'Situação',
-      width: '190px',
       render: (row) => (
-        <div className="flex flex-wrap items-center gap-1">
+        <span className="inline-flex items-center gap-2">
           <Badge variant={STATUS_STYLE[row.status].variant} dot>
             {QuoteStatus[row.status]}
           </Badge>
-          <Badge variant={POSITION_VARIANT[row.position] ?? 'neutral'}>
+          <span className={`text-[12.5px] ${POSITION_TEXT[row.position] ?? 'text-muted-foreground'}`}>
             {QuotePosition[row.position]}
-          </Badge>
-        </div>
+          </span>
+        </span>
       ),
     },
     {
       key: 'salesperson',
       header: 'Vendedor',
-      width: '150px',
       render: (row) =>
         row.salesperson ? (
-          <span className="block truncate">{row.salesperson.name}</span>
+          <span className="block max-w-[130px] truncate" title={row.salesperson.name}>
+            {row.salesperson.name}
+          </span>
         ) : (
           <span className="text-muted-foreground">—</span>
         ),
@@ -189,13 +213,11 @@ export default function QuoteList() {
     {
       key: 'policy',
       header: 'Apólice',
-      width: '110px',
       render: (row) => row.policy?.number || <span className="text-muted-foreground">—</span>,
     },
     {
       key: 'pending',
       header: 'Limite',
-      width: '120px',
       render: (row) => {
         if (!row.pendingLimitDate) return <span className="text-muted-foreground">—</span>;
         const overdue = new Date(row.pendingLimitDate) < new Date();
@@ -218,16 +240,25 @@ export default function QuoteList() {
       wide
       actions={
         can('quote:create') && (
-          <div className="flex items-center gap-2">
-            <Button variant="outline" onClick={() => navigate('/quotes/new?kind=EXPORT')}>
-              <Plus className="h-4 w-4" />
-              Exportação
-            </Button>
-            <Button onClick={() => navigate('/quotes/new?kind=IMPORT')}>
-              <Plus className="h-4 w-4" />
-              Importação
-            </Button>
-          </div>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button>
+                <Plus className="h-4 w-4" />
+                Nova cotação
+                <ChevronDown className="-mr-1 h-4 w-4 opacity-70" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => navigate('/quotes/new?kind=IMPORT')}>
+                <ArrowDownToLine />
+                Importação
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => navigate('/quotes/new?kind=EXPORT')}>
+                <ArrowUpFromLine />
+                Exportação
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         )
       }
     >
@@ -349,6 +380,7 @@ export default function QuoteList() {
             rows={items}
             rowKey={(r) => r.id}
             rowAccent={(r) => STATUS_STYLE[r.status].accent}
+            dense
             onRowClick={(r) => navigate(`/quotes/${r.id}`)}
           />
         )}

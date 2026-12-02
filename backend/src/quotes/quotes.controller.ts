@@ -68,6 +68,20 @@ export class QuotesController {
       .then((percent) => ({ percent }));
   }
 
+  /**
+   * Perfil de cotação do cliente — o que a tela preenche ao escolher o cliente
+   * numa cotação nova. `null` quando o cliente ainda não tem perfil.
+   */
+  @RequirePermissions('quote:list')
+  @Get('client-defaults')
+  async clientDefaults(@Query('clientId') clientId: string, @Query('kind') kind: QuoteKind) {
+    if (!clientId) return { defaults: null, labels: {} };
+    return this.quotes.getClientDefaultsView(
+      clientId,
+      kind === 'EXPORT' ? QuoteKind.EXPORT : QuoteKind.IMPORT,
+    );
+  }
+
   /** Localiza processos por qualquer referência cadastrada. */
   @RequirePermissions('quote:list')
   @Get('by-reference')

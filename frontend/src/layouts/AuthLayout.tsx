@@ -1,6 +1,8 @@
 import { ReactNode } from 'react';
-import logo from '@/assets/logo.jpeg';
+import logoLight from '@/assets/logo-light.png';
+import logoDark from '@/assets/logo-dark.png';
 import shipPhoto from '@/assets/login-ship.jpg';
+import wakeLogo from '@/assets/wake-logo-white.png';
 import { cn } from '@/lib/utils';
 
 interface AuthLayoutProps {
@@ -26,7 +28,7 @@ export function AuthLayout({ title, description, children, footer }: AuthLayoutP
             aria-hidden
             className="absolute inset-0 h-full w-full object-cover"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-navy-deep/30 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-overlay/30 to-transparent" />
 
           <div className="relative p-10">
             <p className="max-w-sm text-[22px] font-semibold leading-snug text-white">
@@ -46,39 +48,52 @@ export function AuthLayout({ title, description, children, footer }: AuthLayoutP
       </aside>
 
       {/* Formulário */}
-      <main className="flex flex-1 items-center justify-center px-6 py-12">
-        <div className="w-full max-w-[400px] animate-slide-up">
-          <div className="mb-10">
-            <Brand />
+      <main className="flex flex-1 flex-col items-center px-6 pb-8 pt-12">
+        <div className="flex w-full flex-1 items-center justify-center">
+          <div className="w-full max-w-[400px] animate-slide-up">
+            <div className="mb-10">
+              <Brand />
+            </div>
+
+            <h1 className="text-[26px] font-semibold tracking-tight text-foreground">{title}</h1>
+            {description && (
+              <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">
+                {description}
+              </p>
+            )}
+
+            <div className="mt-8">{children}</div>
+
+            {footer && <div className="mt-8">{footer}</div>}
           </div>
-
-          <h1 className="text-[26px] font-semibold tracking-tight text-foreground">{title}</h1>
-          {description && (
-            <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">{description}</p>
-          )}
-
-          <div className="mt-8">{children}</div>
-
-          {footer && <div className="mt-8">{footer}</div>}
         </div>
+
+        <PoweredByWake />
       </main>
     </div>
   );
 }
 
-export function Brand({ chip, large }: { chip?: boolean; large?: boolean }) {
+/** Assinatura "Powered by Wake" no rodapé das telas de acesso. */
+function PoweredByWake() {
   return (
-    <img
-      src={logo}
-      alt="Coomex"
-      className={cn(
-        large ? 'h-20 w-40' : 'h-14 w-32',
-        'object-contain',
-        // Fundo do JPEG não é branco puro: é o cinza neutro #F7F7F7 (medido
-        // nos cantos vazios da imagem). Usamos o mesmo tom no chip para a
-        // borda da imagem não aparecer sobre um fundo branco.
-        chip && 'rounded-md bg-[#F7F7F7] px-2.5 py-1.5',
-      )}
-    />
+    <div className="mt-10 flex items-center gap-2.5 text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
+      Powered by
+      {/* O PNG é branco: no tema claro invertemos para ficar escuro. */}
+      <img src={wakeLogo} alt="Wake" className="h-[18px] w-auto invert dark:invert-0" />
+    </div>
+  );
+}
+
+/**
+ * Logo Coomex com fundo transparente — duas versões: letras navy no tema
+ * claro e letras claras no escuro (o símbolo em gradiente é o mesmo).
+ */
+export function Brand({ className }: { className?: string }) {
+  return (
+    <span className={cn('block', className ?? 'w-32')}>
+      <img src={logoLight} alt="Coomex" className="block w-full dark:hidden" />
+      <img src={logoDark} alt="Coomex" className="hidden w-full dark:block" />
+    </span>
   );
 }

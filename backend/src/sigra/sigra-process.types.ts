@@ -109,6 +109,11 @@ export interface SigraFullProcess {
   additions: SigraAddition[];
   items: SigraItem[];
   containers: SigraContainer[];
+  /**
+   * Soma de `imp_adicao_item.vl_icms` (R$). Fica fora do resumo porque o
+   * ICMS só existe por item; `null` quando a coluna não veio ou a consulta falhou.
+   */
+  icmsTotal?: string | null;
 }
 
 /** Onde o processo mora no SIGRA (docs/21 — rodadas 8 a 11). */

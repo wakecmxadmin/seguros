@@ -423,6 +423,12 @@ model Company {
   /// Fresno") — aqui qualquer cliente pode ter o seu, sem mexer em código.
   payableDiscountPercent Decimal? @db.Decimal(12, 5)
 
+  /// Perfil de cotação do cliente, por ramo (`{ IMPORT: {...}, EXPORT: {...} }`):
+  /// apólice, parceiro, taxas, coberturas, impostos segurados, comissões… — o que no
+  /// legado se repetia em todo processo do cliente. Retrato da última cotação salva;
+  /// semeado a partir dos processos do legado. Ver `src/quotes/client-defaults.ts`.
+  quoteDefaults Json?
+
   roles    CompanyRole[]
   contacts CompanyContact[]
 

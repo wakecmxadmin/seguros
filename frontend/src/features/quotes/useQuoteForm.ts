@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { api } from '@/lib/api';
-import { formatRate, parseNumber } from '@/lib/format';
+import { formatMoney, formatRate, parseNumber } from '@/lib/format';
 
 export interface QuoteFormValues {
   kind: 'IMPORT' | 'EXPORT';
@@ -397,4 +398,79 @@ export function usePayableDiscountDefault(
     // Reage à troca de ramo/cliente e à resposta do servidor, não a cada tecla.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, percent]);
+}
+
+type ClientDefaults = Partial<Record<keyof QuoteFormValues, string | number | boolean>>;
+
+/**
+ * Perfil do cliente: ao escolher o cliente numa cotação nova (à mão ou pelo
+ * "Puxar do SIGRA"), preenche apólice, parceiro, taxas, coberturas, impostos
+ * segurados, comissões e destino com o que valeu na última cotação dele — no
+ * legado esses campos se repetiam em praticamente todo processo do cliente.
+ * Os campos do processo (valores, peso, NCM…) nunca fazem parte do perfil.
+ */
+export function useClientDefaults(
+  values: QuoteFormValues,
+  set: <K extends keyof QuoteFormValues>(key: K, value: QuoteFormValues[K]) => void,
+  enabled: boolean,
+) {
+  const [partnerLabel, setPartnerLabel] = useState<string | null>(null);
+  const [appliedFor, setAppliedFor] = useState<string | null>(null);
+  // O que o perfil anterior preencheu — ao trocar de cliente, esses campos podem
+  // ser substituídos pelo novo perfil; o resto (SIGRA, digitação) não.
+  const fromProfile = useRef<Partial<Record<keyof QuoteFormValues, unknown>>>({});
+  const clientId = values.clientId;
+
+  const { data } = useQuery({
+    queryKey: ['client-defaults', values.kind, clientId],
+    queryFn: async () => {
+      const { data } = await api.get('/quotes/client-defaults', {
+        params: { kind: values.kind, clientId },
+      });
+      return data as { defaults: ClientDefaults | null; labels: { partner?: string | null } };
+    },
+    enabled: enabled && !!clientId,
+    staleTime: 60 * 1000,
+  });
+
+  useEffect(() => {
+    if (!enabled || !clientId || !data || appliedFor === clientId) return;
+    setAppliedFor(clientId);
+    if (!data.defaults) return;
+
+    const blank = emptyQuote(values.kind);
+    const filled: Partial<Record<keyof QuoteFormValues, unknown>> = {};
+    for (const [key, value] of Object.entries(data.defaults) as Array<
+      [keyof QuoteFormValues, string | number | boolean]
+    >) {
+      if (!(key in blank)) continue;
+      // Só preenche o que ainda está vazio (ou veio do perfil anterior).
+      const current = values[key];
+      const untouched = current === blank[key] || current === fromProfile.current[key];
+      if (!untouched) continue;
+
+      let next: QuoteFormValues[typeof key];
+      if (typeof value === 'number') {
+        // Mesmas casas decimais do campo vazio: taxas com 5, valores e % com 2.
+        const template = String(blank[key] ?? '');
+        const digits = template === '' ? 5 : (template.split(',')[1]?.length ?? 2);
+        next = formatMoney(value, digits) as never;
+      } else {
+        next = value as never;
+      }
+      set(key, next);
+      filled[key] = next;
+    }
+    fromProfile.current = filled;
+    setPartnerLabel(data.labels.partner ?? null);
+    toast.info('Preenchido com o perfil do cliente: apólice, parceiro, taxas, coberturas e comissões da última cotação dele.');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, clientId, data]);
+
+  return {
+    /** Nome do parceiro preenchido pelo perfil, para o combobox exibir. */
+    partnerLabel,
+    /** `true` depois que o perfil do cliente atual foi aplicado. */
+    applied: !!data?.defaults && appliedFor === clientId,
+  };
 }

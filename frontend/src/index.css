@@ -36,6 +36,60 @@
     --success: 142 54% 40%;
     --warning: 35 80% 57%;
     --danger: 0 65% 55%;
+
+    /* Fundo da sidebar — mesmo cinza #F7F7F7 do fundo do logo (JPEG) */
+    --sidebar: 0 0% 97%;
+    /* Texto sobre preenchimentos de cor (botões teal/navy/danger, avatar) */
+    --accent-foreground: 0 0% 100%;
+    /* Véu atrás de diálogos e do menu mobile */
+    --overlay: 224 71% 22%;
+
+    --shadow-card: 0 1px 2px 0 rgb(16 36 95 / 0.04), 0 1px 3px 0 rgb(16 36 95 / 0.06);
+    --shadow-raised: 0 4px 16px -2px rgb(16 36 95 / 0.10);
+
+    color-scheme: light;
+  }
+
+  /* Modo escuro — neutros quase pretos, sem tom azulado (mesma escala do
+     PinhoPeople): fundo #0a0a0a, painéis #141414, bordas #262626. Navy, teal
+     e status sobem de luminosidade para continuarem legíveis como texto; por
+     isso os preenchimentos coloridos usam texto escuro (--accent-foreground). */
+  .dark {
+    --navy: 217 91% 68%;
+    --navy-deep: 217 91% 60%;
+    --navy-soft: 217 40% 16%;
+    --teal: 191 72% 50%;
+    --teal-hover: 191 72% 58%;
+    --gold: 38 45% 62%;
+
+    --background: 0 0% 4%;
+    --surface: 0 0% 8%;
+    --surface-alt: 0 0% 11%;
+    --border: 0 0% 15%;
+    --border-strong: 0 0% 23%;
+
+    --foreground: 0 0% 92%;
+    --muted: 0 0% 12%;
+    --muted-foreground: 0 0% 64%;
+
+    --primary-foreground: 0 0% 4%;
+
+    --status-quote: 43 85% 60%;
+    --status-provisional: 310 60% 72%;
+    --status-final: 158 50% 56%;
+
+    --success: 152 60% 52%;
+    --warning: 38 92% 60%;
+    --danger: 0 90% 71%;
+
+    --sidebar: 0 0% 4%;
+    --accent-foreground: 0 0% 4%;
+    --overlay: 0 0% 0%;
+
+    --shadow-card: 0 1px 2px 0 rgb(0 0 0 / 0.6);
+    --shadow-raised: 0 8px 24px -4px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.04);
+
+    color-scheme: dark;
   }
 
   * {

@@ -35,6 +35,9 @@ export default {
           foreground: 'hsl(var(--primary-foreground))',
         },
         ring: 'hsl(var(--ring))',
+        sidebar: 'hsl(var(--sidebar))',
+        'accent-foreground': 'hsl(var(--accent-foreground))',
+        overlay: 'hsl(var(--overlay))',
 
         // Status do processo — mesmos significados das cores de linha do legado
         quote: 'hsl(var(--status-quote))',
@@ -58,8 +61,8 @@ export default {
         sm: '0.375rem',
       },
       boxShadow: {
-        card: '0 1px 2px 0 rgb(16 36 95 / 0.04), 0 1px 3px 0 rgb(16 36 95 / 0.06)',
-        raised: '0 4px 16px -2px rgb(16 36 95 / 0.10)',
+        card: 'var(--shadow-card)',
+        raised: 'var(--shadow-raised)',
       },
       keyframes: {
         'fade-in': { from: { opacity: '0' }, to: { opacity: '1' } },

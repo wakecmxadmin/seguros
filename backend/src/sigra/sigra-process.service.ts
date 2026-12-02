@@ -379,14 +379,32 @@ export class SigraProcessService {
       }));
   }
 
+  /**
+   * ICMS do processo — só existe por item (`imp_adicao_item.vl_icms`, docs/SIGRA_DB.md).
+   * Consulta separada e tolerante a erro: a coluna ainda não foi conferida com dado
+   * real, e uma falha aqui não pode derrubar o "Puxar do SIGRA" inteiro.
+   */
+  async getIcmsTotal(sigraId: number): Promise<string | null> {
+    try {
+      const rows = await this.db.query<{ total: string | null }>(
+        `SELECT SUM(vl_icms) AS total FROM pinho.imp_adicao_item WHERE id_processo = $1`,
+        [sigraId],
+      );
+      return rows[0]?.total ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   async getFullProcess(sigraId: number): Promise<SigraFullProcess> {
-    const [summary, additions, items, containers] = await Promise.all([
+    const [summary, additions, items, containers, icmsTotal] = await Promise.all([
       this.getSummary(sigraId),
       this.getAdditions(sigraId),
       this.getItems(sigraId),
       this.getContainers(sigraId),
+      this.getIcmsTotal(sigraId),
     ]);
 
-    return { summary, additions, items, containers };
+    return { summary, additions, items, containers, icmsTotal };
   }
 }

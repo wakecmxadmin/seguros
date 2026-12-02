@@ -5,7 +5,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { Prisma, QuoteKind, QuotePosition, QuoteStatus, RateLineItem } from '@prisma/client';
+import { Modal, Prisma, QuoteKind, QuotePosition, QuoteStatus, RateLineItem } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { FxService } from '../fx/fx.service';
@@ -14,11 +14,17 @@ import type { RequestContext } from '../auth/auth.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { calculateQuote, type CalculationInput } from './quote-calculator';
 import {
-  extractSigraId, mapSigraAgencyToQuoteDraft, mapSigraToQuoteDraft, type QuoteSigraDraft,
+  extractSigraId, mapSigraAgencyToQuoteDraft, mapSigraToQuoteDraft, taxesInCurrency,
+  type QuoteSigraDraft,
 } from './sigra-draft-mapper';
 import { resolveClientRate } from '../policies/rate-resolver';
 import { SettingsService } from '../settings/settings.service';
 import { CalculateQuoteDto, ListQuotesDto, PreviewQuoteDto, SaveQuoteDto } from './dto/quotes.dto';
+import {
+  pickClientDefaults,
+  readClientDefaults,
+  type ClientQuoteDefaults,
+} from './client-defaults';
 
 const listSelect = {
   id: true,
@@ -311,6 +317,74 @@ export class QuotesService {
   }
 
   // -------------------------------------------------------------------------
+  // Perfil de cotação do cliente (client-defaults.ts)
+  // -------------------------------------------------------------------------
+
+  /**
+   * Perfil do cliente para o ramo — o que preencher ao escolher o cliente numa
+   * cotação nova. Apólice inativa ou vencida sai do perfil (com a seguradora e as
+   * taxas, que vêm dela) para o operador escolher outra.
+   */
+  async getClientDefaults(clientId: string, kind: QuoteKind): Promise<ClientQuoteDefaults | null> {
+    const client = await this.prisma.company.findUnique({
+      where: { id: clientId },
+      select: { quoteDefaults: true },
+    });
+    const defaults = readClientDefaults(client?.quoteDefaults, kind);
+    if (!defaults?.policyId) return defaults;
+
+    const policy = await this.prisma.policy.findUnique({
+      where: { id: String(defaults.policyId) },
+      select: { active: true, validTo: true, kind: true },
+    });
+    const usable =
+      policy?.active && policy.kind === kind && (!policy.validTo || policy.validTo >= new Date());
+    if (usable) return defaults;
+
+    const {
+      policyId: _p, insurerId: _i, clientBaseRate: _cb, insurerBaseRate: _ib, minimumPremium: _m,
+      ...rest
+    } = defaults;
+    return rest;
+  }
+
+  /** Perfil + o nome do parceiro, que a tela precisa para mostrar o campo preenchido. */
+  async getClientDefaultsView(clientId: string, kind: QuoteKind) {
+    const defaults = await this.getClientDefaults(clientId, kind);
+    const partner = defaults?.partnerId
+      ? await this.prisma.company.findUnique({
+          where: { id: String(defaults.partnerId) },
+          select: { legalName: true, tradeName: true },
+        })
+      : null;
+    return {
+      defaults,
+      labels: { partner: partner ? partner.tradeName ?? partner.legalName : null },
+    };
+  }
+
+  /** A última cotação salva vira o perfil do cliente naquele ramo. */
+  private async rememberClientDefaults(dto: SaveQuoteDto) {
+    const client = await this.prisma.company.findUnique({
+      where: { id: dto.clientId },
+      select: { quoteDefaults: true },
+    });
+    const current =
+      client?.quoteDefaults && typeof client.quoteDefaults === 'object'
+        ? (client.quoteDefaults as Record<string, unknown>)
+        : {};
+    await this.prisma.company.update({
+      where: { id: dto.clientId },
+      data: {
+        quoteDefaults: {
+          ...current,
+          [dto.kind]: pickClientDefaults(dto as unknown as Record<string, unknown>),
+        } as Prisma.InputJsonValue,
+      },
+    });
+  }
+
+  // -------------------------------------------------------------------------
   // Persistência
   // -------------------------------------------------------------------------
 
@@ -352,6 +426,7 @@ export class QuotesService {
       ...ctx,
     });
 
+    await this.rememberClientDefaults(dto);
     return quote;
   }
 
@@ -411,6 +486,7 @@ export class QuotesService {
       ...ctx,
     });
 
+    await this.rememberClientDefaults(dto);
     return after;
   }
 
@@ -701,9 +777,56 @@ export class QuotesService {
     const [clientId, currencyId, origin, destinationCountryId] = await Promise.all([
       this.resolveSigraClient(draft.keys.clientDocument),
       this.resolveCurrencyByCode(draft.keys.currencyCode),
-      this.resolveOriginFromLocode(draft.keys.originLocode),
-      this.resolveCountryByName(draft.keys.destinationCountryName),
+      this.resolveOriginFromLocode(
+        draft.keys.originLocode, draft.keys.originPortName, draft.suggestion.modal ?? 'SEA',
+      ),
+      draft.keys.destinationCountryIso2
+        ? this.resolveCountryByIso2(draft.keys.destinationCountryIso2)
+        : this.resolveCountryByName(draft.keys.destinationCountryName),
     ]);
+
+    const profile = clientId ? await this.getClientDefaults(clientId, draft.kind) : null;
+    const originCountryId = draft.keys.originCountryIso2
+      ? await this.resolveCountryByIso2(draft.keys.originCountryIso2)
+      : origin.originCountryId;
+
+    // Importação: destino é a cidade do cliente — a do perfil (último processo) ou,
+    // sem perfil, a do cadastro (no legado elas coincidem em 30 de 37 clientes).
+    let destinationCityName = draft.suggestion.destinationCityName;
+    let destinationStateName = draft.suggestion.destinationStateName;
+    if (clientId && draft.kind === 'IMPORT') {
+      const company = await this.prisma.company.findUnique({
+        where: { id: clientId },
+        select: { cityName: true, stateName: true },
+      });
+      destinationCityName =
+        (profile?.destinationCityName as string | undefined) ?? company?.cityName ?? null;
+      destinationStateName =
+        (profile?.destinationStateName as string | undefined) ?? company?.stateName ?? null;
+    }
+
+    // Moeda do perfil cobre a exportação, que não tem moeda no SIGRA.
+    if (profile?.currencyId && !currencyId) {
+      draft.missing = draft.missing.filter((m) => m !== 'Moeda');
+    }
+
+    // Impostos só entram quando o cliente segura impostos — e só os que ele segura.
+    let taxes: number | null = null;
+    if (clientId && draft.kind === 'IMPORT' && draft.info.taxes) {
+      if (profile) {
+        taxes = taxesInCurrency(
+          draft.info.taxes,
+          {
+            ii: profile.taxImportDuty === true,
+            ipi: profile.taxIpi === true,
+            pis: profile.taxPis === true,
+            cofins: profile.taxCofins === true,
+            icms: profile.taxIcms === true,
+          },
+          draft.info.processRate,
+        );
+      }
+    }
 
     if (draft.keys.clientDocument && !clientId) {
       draft.missing = [
@@ -714,7 +837,18 @@ export class QuotesService {
 
     return {
       ...draft,
-      suggestion: { ...draft.suggestion, clientId, currencyId, ...origin, destinationCountryId },
+      suggestion: {
+        ...draft.suggestion,
+        clientId,
+        currencyId,
+        ...origin,
+        originCountryId,
+        destinationCountryId,
+        destinationCityName,
+        destinationStateName,
+        taxes,
+      },
+      info: { ...draft.info, taxesFromProfile: taxes !== null },
     };
   }
 
@@ -769,15 +903,33 @@ export class QuotesService {
    * nosso catálogo de portos/países quando existir; senão fica `null` (o
    * operador escolhe manualmente, o catálogo tem só os portos mais usados).
    */
-  private async resolveOriginFromLocode(locode: string | null) {
+  private async resolveOriginFromLocode(
+    locode: string | null,
+    portName: string | null = null,
+    modal: Modal = 'SEA',
+  ) {
     if (!locode) return { originCountryId: null, originPortId: null };
 
-    const [country, port] = await Promise.all([
+    const [country, existing] = await Promise.all([
       this.prisma.country.findFirst({ where: { iso2: locode.slice(0, 2) } }),
       this.prisma.port.findFirst({ where: { code: locode } }),
     ]);
 
+    // Porto fora do catálogo (que nasceu com só 44): cadastra pelo próprio UN/LOCODE,
+    // em vez de deixar o operador escolher "Outro" como no legado.
+    let port = existing;
+    if (!port && country && portName) {
+      port = await this.prisma.port.create({
+        data: { code: locode, name: titleCase(portName), modal, countryId: country.id },
+      });
+    }
+
     return { originCountryId: country?.id ?? null, originPortId: port?.id ?? null };
+  }
+
+  private async resolveCountryByIso2(iso2: string): Promise<string | null> {
+    const country = await this.prisma.country.findFirst({ where: { iso2 }, select: { id: true } });
+    return country?.id ?? null;
   }
 
   /**
@@ -896,4 +1048,9 @@ export class QuotesService {
 
     return { open, approved, overduePendingLimit: pendingLimit };
   }
+}
+
+/** `"NANSHA"` → `"Nansha"`, `"HONG KONG"` → `"Hong Kong"`. */
+function titleCase(text: string) {
+  return text.toLowerCase().replace(/(^|[\s-])(\p{L})/gu, (_, sep: string, ch: string) => sep + ch.toUpperCase());
 }

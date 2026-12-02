@@ -18,6 +18,8 @@ interface DataTableProps<T> {
   rowAccent?: (row: T) => string | undefined;
   onRowClick?: (row: T) => void;
   footer?: ReactNode;
+  /** Linhas mais baixas, uma linha de texto por célula — listas longas. */
+  dense?: boolean;
 }
 
 export function DataTable<T>({
@@ -27,6 +29,7 @@ export function DataTable<T>({
   rowAccent,
   onRowClick,
   footer,
+  dense,
 }: DataTableProps<T>) {
   return (
     <div className="overflow-x-auto">
@@ -39,6 +42,7 @@ export function DataTable<T>({
                 style={col.width ? { width: col.width } : undefined}
                 className={cn(
                   'px-4 py-2.5 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground',
+                  dense && 'whitespace-nowrap px-3 py-2',
                   col.numeric && 'text-right',
                 )}
               >
@@ -66,6 +70,7 @@ export function DataTable<T>({
                     key={col.key}
                     className={cn(
                       'px-4 py-2.5 text-[13.5px] text-foreground',
+                      dense && 'whitespace-nowrap px-3 py-2',
                       col.numeric && 'tabular text-right',
                     )}
                   >

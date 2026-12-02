@@ -4,6 +4,9 @@ import {
   mapSigraAgencyToQuoteDraft,
   mapSigraToQuoteDraft,
   modalFromSigra,
+  summarizeItems,
+  taxesInCurrency,
+  processRateOf,
 } from './sigra-draft-mapper';
 import type { SigraAgencyProcess, SigraProcessSummary } from '../sigra/sigra-process.types';
 
@@ -107,16 +110,31 @@ describe('mapSigraToQuoteDraft (importação)', () => {
       additions: [], items: [], containers: [],
     });
     expect(real.suggestion.taxes).toBeNull();
-    expect(real.info.taxesBrl).toBe(354484.87);
-    expect(real.info.taxesInCurrency).toBe(63139.64);
+    expect(real.info.taxes?.totalBrl).toBe(354484.87);
+    expect(real.info.taxes?.totalInCurrency).toBe(63139.64);
+    expect(real.info.taxes?.icms).toBeNull();
   });
 
-  it('não converte impostos quando a moeda não é USD', () => {
-    const eur = mapSigraToQuoteDraft({
-      summary: summary({ currencyCode: 'EUR' }), additions: [], items: [], containers: [],
+  it('soma o ICMS por item quando vier', () => {
+    const withIcms = mapSigraToQuoteDraft({
+      summary: summary(), additions: [], items: [], containers: [], icmsTotal: '40',
     });
-    expect(eur.info.taxesBrl).toBe(160);
-    expect(eur.info.taxesInCurrency).toBeNull();
+    expect(withIcms.info.taxes?.icms).toBe(40);
+    expect(withIcms.info.taxes?.totalBrl).toBe(200);
+  });
+
+  it('converte impostos de outra moeda pelo câmbio da fatura', () => {
+    const eur = mapSigraToQuoteDraft({
+      summary: summary({ currencyCode: 'EUR', vlFob: '64000', vlFobExt: '10000' }),
+      additions: [], items: [], containers: [],
+    });
+    expect(eur.info.processRate).toBe(6.4);
+    expect(eur.info.taxes?.totalInCurrency).toBe(25);
+  });
+
+  it('importação: destino Brasil e nome do porto de embarque', () => {
+    expect(draft.keys.destinationCountryIso2).toBe('BR');
+    expect(draft.keys.originPortName).toBe('TSINGTAO');
   });
 
   it('cai no tipo de conhecimento quando o modal não vem', () => {
@@ -172,6 +190,13 @@ describe('mapSigraAgencyToQuoteDraft (exportação)', () => {
     expect(draft.info.documentNumber).toBe('020-03846533');
   });
 
+  it('origem Brasil, cidades e previsão de saída', () => {
+    expect(draft.keys.originCountryIso2).toBe('BR');
+    expect(draft.suggestion.originCityName).toBe('Curitiba');
+    expect(draft.suggestion.destinationCityName).toBe('Nairobi');
+    expect(draft.suggestion.departureForecast).toBe('2026-10-15');
+  });
+
   it('não inventa valor de mercadoria nem frete: o SIGRA não tem', () => {
     expect(draft.suggestion.cost).toBeNull();
     expect(draft.suggestion.freight).toBeNull();
@@ -185,5 +210,40 @@ describe('mapSigraAgencyToQuoteDraft (exportação)', () => {
     expect(sea.suggestion.modal).toBe('SEA');
     expect(sea.info.vessel).toBe('COSTA RICA EXPRESS · 2632N');
     expect(sea.keys.destinationCountryName).toBeNull();
+  });
+});
+
+describe('taxesInCurrency (perfil do cliente)', () => {
+  const taxes = {
+    ii: 100, ipi: 50, pis: null, cofins: 10, icms: 40, totalBrl: 200, totalInCurrency: null,
+  };
+  const none = { ii: false, ipi: false, pis: false, cofins: false, icms: false };
+
+  it('soma só os impostos que o cliente segura', () => {
+    expect(taxesInCurrency(taxes, { ...none, ii: true, icms: true }, 5)).toBe(28);
+  });
+
+  it('cliente que não segura impostos: nada', () => {
+    expect(taxesInCurrency(taxes, none, 5)).toBeNull();
+  });
+
+  it('sem câmbio, sem conversão', () => {
+    expect(taxesInCurrency(taxes, { ...none, ii: true }, null)).toBeNull();
+  });
+
+  it('câmbio do processo em qualquer moeda: vl_fob ÷ vl_fob_ext', () => {
+    // 1935396: 738.733,19 ÷ 131.580,64 = 5,6143 (= vl_taxa_dolar)
+    expect(processRateOf(738733.19, 131580.64, 'USD', 5.6143)).toBeCloseTo(5.6143, 4);
+    expect(processRateOf(140000, 22500, 'EUR', 5.6)).toBeCloseTo(6.2222, 4);
+    expect(processRateOf(null, null, 'USD', 5.6143)).toBe(5.6143);
+    expect(processRateOf(null, null, 'EUR', 5.6143)).toBeNull();
+  });
+});
+
+describe('summarizeItems', () => {
+  it('até três itens distintos, o resto vira contagem', () => {
+    expect(summarizeItems(['A', 'B', 'A'])).toBe('A / B');
+    expect(summarizeItems(['A', 'B', 'C', 'D', 'E'])).toBe('A / B / C e mais 2 itens');
+    expect(summarizeItems([])).toBeNull();
   });
 });
