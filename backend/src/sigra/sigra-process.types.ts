@@ -63,6 +63,13 @@ export interface SigraProcessSummary {
   invoiceNumber: string | null;
   /** Chegada ao Brasil já como data local (`YYYY-MM-DD`) — fuso corrigido no SQL. */
   arrivalDate: string | null;
+  /**
+   * Destino no Brasil: URF de chegada (`id_urf_chegada`; na falta, a URF do recinto)
+   * e o recinto alfandegado (`id_recinto` → `global.sx_recinto`). Nomes da Receita,
+   * ex.: "AEROPORTO INTERNACIONAL DE VIRACOPOS", "TCP - TERMINAL DE CONTEINERES DE PARANAGUA S/A".
+   */
+  urfName?: string | null;
+  terminalName?: string | null;
 
   /** Número do CE Mercante "filhote" do processo. */
   ceMercante: string | null;
@@ -93,6 +100,8 @@ export interface SigraItem {
   vlTotal: string | null;
   pesoLiquido: string | null;
   codigoInterno: string | null;
+  /** "MaterialNovo", "MaterialUsado", "BemEncomenda" ou null. */
+  condicaoMercadoria?: string | null;
 }
 
 export interface SigraContainer {

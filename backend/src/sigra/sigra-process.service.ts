@@ -73,6 +73,8 @@ export class SigraProcessService {
       incoterm_code: string | null;
       invoice_number: string | null;
       arrival_date: string | null;
+      urf_name: string | null;
+      terminal_name: string | null;
     }>(
       `SELECT
          p.id, p.cd_di, p.tipo_servico, p.status_registro,
@@ -94,11 +96,14 @@ export class SigraProcessService {
          p.id_modal,
          coalesce(fat.currency_code, mp.sigla) AS currency_code,
          fat.incoterm_code, fat.invoice_number,
-         ${LOCAL_DATE('p.dt_chegada_brasil')} AS arrival_date
+         ${LOCAL_DATE('p.dt_chegada_brasil')} AS arrival_date,
+         urf.nome AS urf_name, rec.nome AS terminal_name
        FROM pinho.imp_processo p
        LEFT JOIN pinho.processo proc   ON proc.id = p.id
        LEFT JOIN pinho.sis_empresa cli ON cli.id = proc.id_parceiro
        LEFT JOIN global.sx_moeda mp    ON mp.id = p.id_moeda_fob
+       LEFT JOIN global.sx_recinto rec ON rec.id = p.id_recinto
+       LEFT JOIN global.sx_urf urf     ON urf.id = coalesce(p.id_urf_chegada, rec.id_urf)
        LEFT JOIN LATERAL (
          SELECT m.sigla AS currency_code, inc.codigo AS incoterm_code, f.numero_fatura AS invoice_number
          FROM pinho.imp_fatura f
@@ -162,6 +167,8 @@ export class SigraProcessService {
       incotermCode: row.incoterm_code,
       invoiceNumber: row.invoice_number,
       arrivalDate: row.arrival_date,
+      urfName: row.urf_name,
+      terminalName: row.terminal_name,
     };
   }
 
@@ -208,9 +215,10 @@ export class SigraProcessService {
       vl_total: string | null;
       peso_liquido: string | null;
       codigo_interno: string | null;
+      condicao_mercadoria: string | null;
     }>(
       `SELECT id_adicao, num_item, numero_invoice, part_number, denominacao, descricao,
-              quantidade, vl_unitario, vl_total, peso_liquido, codigo_interno
+              quantidade, vl_unitario, vl_total, peso_liquido, codigo_interno, condicao_mercadoria
        FROM pinho.imp_adicao_item
        WHERE id_processo = $1
        ORDER BY id_adicao, num_item`,
@@ -229,6 +237,7 @@ export class SigraProcessService {
       vlTotal: row.vl_total,
       pesoLiquido: row.peso_liquido,
       codigoInterno: row.codigo_interno,
+      condicaoMercadoria: row.condicao_mercadoria,
     }));
   }
 

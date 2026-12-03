@@ -133,6 +133,15 @@
   **Falta:** deploy + rodar a semeadura; repetir o smoke test (ICMS) e conferir a cotação na tela;
   validar impostos convertidos × legado num cliente que segura (Farm Direct/Kalay) — o legado pode
   ter usado outra taxa de conversão.
+  — 02/12/2026: migração do perfil aplicada em produção. Semeadura simulada: 60 clientes (filiais de
+  PDA/FRESNOMAQ/EXOTIC têm perfil próprio, pelo CNPJ); mercadoria resolvida pelo nome ("OUTROS" →
+  `OUT`). Parceiros do legado **#278 AGENCIAMENTO** e **#277 PAULO BACH** (CNPJ zerado, não importados,
+  30 %/20 % em 121 processos) passam a ser cadastrados pela própria semeadura, sem documento
+  (decisão do usuário). Rodada no SIGRA: `imp_processo_bl` está **vazia** (navio da
+  importação segue manual); `imp_adicao_item.marca` vazia; `condicao_mercadoria` → **Situação**
+  (MaterialUsado = usada); **porto de destino** pela URF de chegada (`global.sx_urf`) ou recinto
+  (`global.sx_recinto`), casado por nome com os portos brasileiros do cadastro — o legado deixava
+  "Outro" em 400/400. 135 testes passam.
 
 - [x] **54.** **Inserir "Cadastro de Seguradora"** (demanda do cliente, 03/11/2026). — Cadastros →
   Seguro → **Seguradoras**, que abre o cadastro unificado de Empresas restrito ao papel Seguradora,

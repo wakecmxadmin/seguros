@@ -42,6 +42,10 @@ export interface QuoteSigraDraft {
     destinationStateName: string | null;
     /** Exportação: previsão de saída = data de embarque do agenciamento. */
     departureForecast: string | null;
+    /** Importação: "MaterialUsado" em algum item → USED; senão NEW (null sem itens). */
+    cargoCondition: 'NEW' | 'USED' | null;
+    /** Resolvido pelo `QuotesService` a partir de `keys.destinationPortHints`. */
+    destinationPortId: string | null;
   };
   /** Chaves para resolver os ids acima — não vão para o formulário. */
   keys: {
@@ -55,6 +59,11 @@ export interface QuoteSigraDraft {
     originCountryIso2: string | null;
     /** Nome do porto de embarque (`"CNNSA - NANSHA"` → `"NANSHA"`), para cadastrá-lo se faltar. */
     originPortName: string | null;
+    /**
+     * Importação: textos para achar o porto/aeroporto de destino no cadastro, em ordem
+     * de preferência — URF de chegada, depois o recinto.
+     */
+    destinationPortHints: string[];
   };
   /** Só informativo — exibir ao operador, nunca gravar direto num campo. */
   info: {
@@ -181,6 +190,44 @@ export function extractSigraId(text: string | null | undefined): number | null {
   return matches ? Number(matches[matches.length - 1]) : null;
 }
 
+/** "MaterialUsado" em qualquer item → USED; itens só novos/encomenda → NEW; sem dado → null. */
+export function cargoConditionOf(items: Array<{ condicaoMercadoria?: string | null }>): 'NEW' | 'USED' | null {
+  const values = items.map((i) => i.condicaoMercadoria?.trim().toLowerCase()).filter(Boolean);
+  if (values.length === 0) return null;
+  return values.some((v) => v!.includes('usado')) ? 'USED' : 'NEW';
+}
+
+const normalize = (text: string) =>
+  text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+
+/**
+ * Acha o porto/aeroporto do cadastro cujo nome aparece no texto da Receita
+ * (URF ou recinto). Do nome do cadastro tira o prefixo ("Porto de", "Aeroporto do")
+ * e usa o núcleo e o que estiver entre parênteses: "Aeroporto de Curitiba (Afonso Pena)"
+ * casa com "CURITIBA" ou "AFONSO PENA". Testa os textos em ordem; vence o termo mais longo.
+ */
+export function matchPortByName<T extends { id: string; name: string }>(
+  hints: string[],
+  ports: T[],
+): T | null {
+  const terms = ports.flatMap((port) => {
+    const [core, inParens] = port.name.split('(');
+    return [core, inParens?.replace(')', '')]
+      .filter((t): t is string => Boolean(t))
+      .map((t) => normalize(t).replace(/^(AERO)?PORTO (DE |DO |DA |DOS |DAS )?/, '').trim())
+      .filter((t) => t.length >= 4)
+      .map((term) => ({ term, port }));
+  });
+  for (const hint of hints) {
+    const text = ` ${normalize(hint)} `;
+    const found = terms
+      .filter(({ term }) => text.includes(` ${term} `))
+      .sort((a, b) => b.term.length - a.term.length)[0];
+    if (found) return found.port;
+  }
+  return null;
+}
+
 const toNumber = (value: string | null | undefined): number | null =>
   value === null || value === undefined || value === '' ? null : Number(value);
 
@@ -259,6 +306,8 @@ export function mapSigraToQuoteDraft(data: SigraFullProcess): QuoteSigraDraft {
       destinationCityName: null,
       destinationStateName: null,
       departureForecast: null,
+      cargoCondition: cargoConditionOf(items),
+      destinationPortId: null,
     },
     keys: {
       clientDocument: digits(summary.clientDocument),
@@ -268,6 +317,7 @@ export function mapSigraToQuoteDraft(data: SigraFullProcess): QuoteSigraDraft {
       destinationCountryIso2: 'BR',
       originCountryIso2: null,
       originPortName,
+      destinationPortHints: [summary.urfName, summary.terminalName].filter((v): v is string => Boolean(v)),
     },
     info: {
       clientName: summary.clientName,
@@ -277,7 +327,7 @@ export function mapSigraToQuoteDraft(data: SigraFullProcess): QuoteSigraDraft {
       arrivalDate: summary.arrivalDate,
       vessel: null,
       origin: summary.localEmbarque,
-      destination: null,
+      destination: summary.terminalName ?? summary.urfName ?? null,
       exporterName: additions[0]?.nome ?? null,
       exchangeRate: dollarRate,
       currencyCode,
@@ -332,6 +382,8 @@ export function mapSigraAgencyToQuoteDraft(agency: SigraAgencyProcess): QuoteSig
       destinationCityName,
       destinationStateName: null,
       departureForecast: agency.departureDate,
+      cargoCondition: null,
+      destinationPortId: null,
     },
     keys: {
       clientDocument: digits(agency.clientDocument),
@@ -341,6 +393,7 @@ export function mapSigraAgencyToQuoteDraft(agency: SigraAgencyProcess): QuoteSig
       destinationCountryIso2: null,
       originCountryIso2: 'BR',
       originPortName: null,
+      destinationPortHints: [],
     },
     info: {
       clientName: agency.clientName,

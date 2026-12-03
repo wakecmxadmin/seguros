@@ -14,7 +14,7 @@ import type { RequestContext } from '../auth/auth.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { calculateQuote, type CalculationInput } from './quote-calculator';
 import {
-  extractSigraId, mapSigraAgencyToQuoteDraft, mapSigraToQuoteDraft, taxesInCurrency,
+  extractSigraId, mapSigraAgencyToQuoteDraft, mapSigraToQuoteDraft, matchPortByName, taxesInCurrency,
   type QuoteSigraDraft,
 } from './sigra-draft-mapper';
 import { resolveClientRate } from '../policies/rate-resolver';
@@ -774,7 +774,7 @@ export class QuotesService {
       );
     }
 
-    const [clientId, currencyId, origin, destinationCountryId] = await Promise.all([
+    const [clientId, currencyId, origin, destinationCountryId, destinationPortId] = await Promise.all([
       this.resolveSigraClient(draft.keys.clientDocument),
       this.resolveCurrencyByCode(draft.keys.currencyCode),
       this.resolveOriginFromLocode(
@@ -783,6 +783,7 @@ export class QuotesService {
       draft.keys.destinationCountryIso2
         ? this.resolveCountryByIso2(draft.keys.destinationCountryIso2)
         : this.resolveCountryByName(draft.keys.destinationCountryName),
+      this.resolveBrazilianPort(draft.keys.destinationPortHints, draft.suggestion.modal),
     ]);
 
     const profile = clientId ? await this.getClientDefaults(clientId, draft.kind) : null;
@@ -844,6 +845,7 @@ export class QuotesService {
         ...origin,
         originCountryId,
         destinationCountryId,
+        destinationPortId,
         destinationCityName,
         destinationStateName,
         taxes,
@@ -880,6 +882,20 @@ export class QuotesService {
       take: 2,
     });
     return sameRoot.length === 1 ? sameRoot[0].id : null;
+  }
+
+  /**
+   * Porto/aeroporto de destino na importação: casa o nome da URF de chegada (ou do
+   * recinto) com os portos brasileiros do cadastro. Sem correspondência, fica vazio —
+   * diferente da origem, não cadastra: nome de URF não é nome de porto.
+   */
+  private async resolveBrazilianPort(hints: string[], modal: Modal | null): Promise<string | null> {
+    if (hints.length === 0) return null;
+    const ports = await this.prisma.port.findMany({
+      where: { active: true, country: { iso2: 'BR' }, ...(modal ? { modal } : {}) },
+      select: { id: true, name: true },
+    });
+    return matchPortByName(hints, ports)?.id ?? null;
   }
 
   private async resolveCurrencyByCode(code: string | null): Promise<string | null> {

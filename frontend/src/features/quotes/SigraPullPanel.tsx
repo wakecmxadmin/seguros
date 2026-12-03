@@ -32,6 +32,8 @@ export interface SigraDraft {
     destinationCityName: string | null;
     destinationStateName: string | null;
     departureForecast: string | null;
+    cargoCondition: 'NEW' | 'USED' | null;
+    destinationPortId: string | null;
   };
   info: {
     clientName: string | null;
@@ -89,6 +91,8 @@ function applyDraft(set: SetValue, values: QuoteFormValues, draft: SigraDraft) {
   if (s.originCountryId) set('originCountryId', s.originCountryId);
   if (s.originPortId) set('originPortId', s.originPortId);
   if (s.destinationCountryId) set('destinationCountryId', s.destinationCountryId);
+  if (s.destinationPortId) set('destinationPortId', s.destinationPortId);
+  if (s.cargoCondition) set('cargoCondition', s.cargoCondition);
   if (s.originCityName && !values.originCityName.trim()) set('originCityName', s.originCityName);
   if (s.destinationCityName && !values.destinationCityName.trim())
     set('destinationCityName', s.destinationCityName);

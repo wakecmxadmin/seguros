@@ -5,6 +5,8 @@ import {
   mapSigraToQuoteDraft,
   modalFromSigra,
   summarizeItems,
+  cargoConditionOf,
+  matchPortByName,
   taxesInCurrency,
   processRateOf,
 } from './sigra-draft-mapper';
@@ -245,5 +247,44 @@ describe('summarizeItems', () => {
     expect(summarizeItems(['A', 'B', 'A'])).toBe('A / B');
     expect(summarizeItems(['A', 'B', 'C', 'D', 'E'])).toBe('A / B / C e mais 2 itens');
     expect(summarizeItems([])).toBeNull();
+  });
+});
+
+describe('cargoConditionOf', () => {
+  it('marca usada quando algum item é MaterialUsado', () => {
+    expect(cargoConditionOf([{ condicaoMercadoria: 'MaterialNovo' }, { condicaoMercadoria: 'MaterialUsado' }])).toBe('USED');
+    expect(cargoConditionOf([{ condicaoMercadoria: 'MaterialNovo' }, { condicaoMercadoria: 'BemEncomenda' }])).toBe('NEW');
+    expect(cargoConditionOf([{ condicaoMercadoria: null }, {}])).toBeNull();
+  });
+});
+
+describe('matchPortByName', () => {
+  // Os portos brasileiros do cadastro (19), com os textos reais de URF/recinto do SIGRA.
+  const ports = [
+    'Porto de Santos', 'Porto de Paranaguá', 'Porto de Itajaí', 'Porto de Navegantes',
+    'Porto de Rio Grande', 'Porto de Itapoá', 'Porto do Rio de Janeiro', 'Porto de Vitória',
+    'Porto de Suape', 'Porto de Salvador', 'Porto de Manaus', 'Aeroporto de Guarulhos',
+    'Aeroporto de Viracopos', 'Aeroporto de Curitiba (Afonso Pena)', 'Aeroporto do Galeão',
+    'Aeroporto de Confins', 'Aeroporto de Porto Alegre', 'Aeroporto de Manaus (Eduardo Gomes)',
+    'Aeroporto de Recife',
+  ].map((name, i) => ({ id: String(i), name }));
+  const match = (...hints: string[]) => matchPortByName(hints, ports)?.name ?? null;
+
+  it('casa URF e recinto do SIGRA, sem acento', () => {
+    expect(match('AEROPORTO INTERNACIONAL DE VIRACOPOS')).toBe('Aeroporto de Viracopos');
+    expect(match('CONCESSIONÁRIA DO AEROPORTO INTERNACIONAL DE GUARULHOS S/A')).toBe('Aeroporto de Guarulhos');
+    expect(match('TCP - TERMINAL DE CONTEINERES DE PARANAGUA S/A')).toBe('Porto de Paranaguá');
+    expect(match('AEROPORTO INTERNACIONAL AFONSO PENA')).toBe('Aeroporto de Curitiba (Afonso Pena)');
+  });
+
+  it('respeita a ordem das dicas: a URF de chegada vence o recinto', () => {
+    expect(match('AEROPORTO INTERNACIONAL DE VIRACOPOS', 'CONCESSIONÁRIA DO AEROPORTO INTERNACIONAL DE GUARULHOS S/A'))
+      .toBe('Aeroporto de Viracopos');
+    expect(match('ALFANDEGA XYZ', 'TCP - TERMINAL DE CONTEINERES DE PARANAGUA S/A')).toBe('Porto de Paranaguá');
+  });
+
+  it('não casa "PORTO" solto nem texto desconhecido', () => {
+    expect(match('PORTO SECO DE FOZ DO IGUACU')).toBeNull();
+    expect(match()).toBeNull();
   });
 });

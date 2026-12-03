@@ -32,6 +32,11 @@ const FILES: Array<{ kind: QuoteKind; path: string }> = [
   { kind: QuoteKind.EXPORT, path: 'prisma/data/mapeamento/num-pagos-exp.json' },
 ];
 
+const LEGACY_PARTNERS_WITHOUT_DOCUMENT = [
+  { legacyCode: '277', name: 'Paulo Bach' },
+  { legacyCode: '278', name: 'Agenciamento' },
+];
+
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const bool = (v: unknown) => (typeof v === 'boolean' ? v : undefined);
@@ -40,11 +45,8 @@ const when = (p: LegacyProcess) => Date.parse(p.dtTransacao ?? '') || 0;
 async function main() {
   const mercadorias = JSON.parse(
     readFileSync(resolve('prisma/data/legacy-mercadorias.json'), 'utf8'),
-  ) as Array<{ id?: { cdMercadoria?: number }; cdMercadoriaEmbalagem?: string }>;
-  // O CommodityType foi importado com `code = cdMercadoriaEmbalagem` (prisma/legacy/catalog.ts).
-  const commodityCodeByLegacy = new Map(
-    mercadorias.map((m) => [String(m.id?.cdMercadoria), String(m.cdMercadoriaEmbalagem ?? '').trim()]),
-  );
+  ) as Array<{ id?: { cdMercadoria?: number }; cdMercadoriaEmbalagem?: string; deMercadoria?: string }>;
+  const legacyMercadoria = new Map(mercadorias.map((m) => [String(m.id?.cdMercadoria), m]));
 
   // `deMoeda` do legado → ISO. Só as moedas que aparecem nos numerários.
   const CURRENCY_BY_LEGACY: Record<string, string> = {
@@ -53,6 +55,26 @@ async function main() {
   const currencies = await prisma.currency.findMany({ select: { id: true, code: true } });
   const currencyBy = new Map(currencies.map((c) => [c.code, c.id]));
 
+  // Parceiros do legado com CNPJ zerado — a importação de cadastros os pulou, mas eles
+  // recebem comissão (30 %/20 %) em 121 processos. Cadastrados aqui, sem documento.
+  const created: string[] = [];
+  for (const partner of LEGACY_PARTNERS_WITHOUT_DOCUMENT) {
+    const exists = await prisma.companyRole.findUnique({
+      where: { role_legacyCode: { role: 'PARTNER', legacyCode: partner.legacyCode } },
+    });
+    if (exists) continue;
+    if (APPLY) {
+      await prisma.company.create({
+        data: {
+          legalName: partner.name,
+          tradeName: partner.name,
+          roles: { create: { role: 'PARTNER', legacyCode: partner.legacyCode } },
+        },
+      });
+    }
+    created.push(`${partner.name} (parceiro #${partner.legacyCode})`);
+  }
+
   const [roles, policies, coverages, commodityTypes, packagings] = await Promise.all([
     prisma.companyRole.findMany({
       where: { role: { in: ['CLIENT', 'PARTNER'] }, NOT: { legacyCode: null } },
@@ -60,14 +82,33 @@ async function main() {
     }),
     prisma.policy.findMany({ where: { NOT: { legacyCode: null } }, select: { id: true, legacyCode: true, insurerId: true } }),
     prisma.coverage.findMany({ where: { NOT: { legacyCode: null } }, select: { id: true, legacyCode: true } }),
-    prisma.commodityType.findMany({ select: { id: true, code: true } }),
+    prisma.commodityType.findMany({ select: { id: true, code: true, name: true } }),
     prisma.packaging.findMany({ select: { id: true, name: true } }),
   ]);
+  // Na simulação os parceiros acima ainda não existem: um id provisório só para o relatório.
+  if (!APPLY) {
+    for (const p of LEGACY_PARTNERS_WITHOUT_DOCUMENT) {
+      if (!roles.some((r) => r.role === 'PARTNER' && r.legacyCode === p.legacyCode)) {
+        roles.push({ role: 'PARTNER', legacyCode: p.legacyCode, companyId: `(novo) ${p.name}` });
+      }
+    }
+  }
   const roleId = (role: string, code: unknown) =>
     roles.find((r) => r.role === role && r.legacyCode === String(code))?.companyId;
   const policyBy = new Map(policies.map((p) => [p.legacyCode, p]));
   const coverageBy = new Map(coverages.map((c) => [c.legacyCode, c.id]));
-  const commodityBy = new Map(commodityTypes.map((c) => [c.code, c.id]));
+  // O catálogo atual tem códigos próprios (`OUT` = Outros), não o `cdMercadoriaEmbalagem`
+  // do legado: tenta o código e, se não bater, o nome ("OUTROS" → "Outros").
+  const commodityByCode = new Map(commodityTypes.map((c) => [c.code, c.id]));
+  const commodityByName = new Map(commodityTypes.map((c) => [c.name.trim().toUpperCase(), c.id]));
+  const commodityFor = (cdMercadoria: unknown) => {
+    const m = legacyMercadoria.get(String(cdMercadoria));
+    if (!m) return undefined;
+    return (
+      commodityByCode.get(String(m.cdMercadoriaEmbalagem ?? '').trim()) ??
+      commodityByName.get(String(m.deMercadoria ?? '').trim().toUpperCase())
+    );
+  };
   const packagingBy = new Map(packagings.map((p) => [p.name.trim().toUpperCase(), p.id]));
 
   const pending = new Map<string, Record<string, unknown>>(); // companyId → quoteDefaults
@@ -106,7 +147,7 @@ async function main() {
       if (p.cdParceiro && !partnerId) miss(`parceiro #${p.cdParceiro}`);
       const coverageId = coverageBy.get(String(p.cdCobertura ?? ''));
       if (p.cdCobertura && !coverageId) miss(`cobertura #${p.cdCobertura}`);
-      const commodityTypeId = commodityBy.get(commodityCodeByLegacy.get(String(p.cdMercadoria)) ?? '');
+      const commodityTypeId = commodityFor(p.cdMercadoria);
       if (p.cdMercadoria && !commodityTypeId) miss(`mercadoria #${p.cdMercadoria}`);
       const packagingName = text(p.deEmbalagemFormula)?.toUpperCase();
       const packagingId = packagingName ? packagingBy.get(packagingName) : undefined;
@@ -172,6 +213,9 @@ async function main() {
   }
 
   console.log(`=== Perfil de cotação dos clientes ${APPLY ? '(gravando)' : '(simulação — use --apply para gravar)'} ===\n`);
+  if (created.length) {
+    console.log(`Parceiros do legado sem CNPJ ${APPLY ? 'cadastrados' : 'a cadastrar'}: ${created.join(', ')}\n`);
+  }
   console.log(report.sort().join('\n'));
   if (unresolved.size) {
     console.log('\nCódigos do legado sem correspondente no cadastro (campo fica vazio no perfil):');
