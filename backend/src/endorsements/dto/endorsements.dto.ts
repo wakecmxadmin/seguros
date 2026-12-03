@@ -68,6 +68,9 @@ export class ListEndorsementsDto {
   @IsOptional() @IsEnum(QuoteKind) kind?: QuoteKind;
   @IsOptional() @IsDateString() from?: string;
   @IsOptional() @IsDateString() to?: string;
+  /** Período da atracação (`berthingDate`). */
+  @IsOptional() @IsDateString() berthingFrom?: string;
+  @IsOptional() @IsDateString() berthingTo?: string;
   /** 'true' traz apenas provisórias com saldo disponível. */
   @IsOptional() @IsString() withBalance?: string;
   /** 'true' traz só definitivas com prorrogação ativa ("Definitivas em Prorrogação"). */

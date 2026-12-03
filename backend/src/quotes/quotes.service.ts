@@ -14,7 +14,7 @@ import type { RequestContext } from '../auth/auth.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { calculateQuote, type CalculationInput } from './quote-calculator';
 import {
-  extractSigraId, mapSigraAgencyToQuoteDraft, mapSigraToQuoteDraft, matchPortByName, taxesInCurrency,
+  mapSigraAgencyToQuoteDraft, resolveSigraId, mapSigraToQuoteDraft, matchPortByName, taxesInCurrency,
   type QuoteSigraDraft,
 } from './sigra-draft-mapper';
 import { resolveClientRate } from '../policies/rate-resolver';
@@ -45,6 +45,8 @@ const listSelect = {
   salesperson: { select: { id: true, name: true } },
   currency: { select: { id: true, code: true } },
   policy: { select: { id: true, number: true } },
+  // Só para resolver o processo SIGRA de cada linha (`sigraId`); não vai na resposta.
+  externalReferences: { where: { source: 'SIGRA' }, select: { source: true, value: true } },
 } satisfies Prisma.QuoteSelect;
 
 const detailInclude = {
@@ -83,7 +85,37 @@ export class QuotesService {
     const page = filters.page ?? 1;
     const perPage = Math.min(filters.perPage ?? 25, 200);
 
-    const where: Prisma.QuoteWhereInput = {
+    const where = this.listWhere(filters, user);
+
+    const [items, total] = await Promise.all([
+      this.prisma.quote.findMany({
+        where,
+        select: listSelect,
+        orderBy: { number: 'desc' },
+        skip: (page - 1) * perPage,
+        take: perPage,
+      }),
+      this.prisma.quote.count({ where }),
+    ]);
+
+    return {
+      items: items.map(({ externalReferences, ...quote }) => ({
+        ...quote,
+        sigraId: resolveSigraId(quote.reference, externalReferences)?.sigraId ?? null,
+      })),
+      total,
+      page,
+      perPage,
+      pages: Math.ceil(total / perPage),
+    };
+  }
+
+  /**
+   * Filtros da lista de cotações — compartilhados pela listagem paginada e pela
+   * exportação, para que o arquivo traga exatamente o que a tela mostra.
+   */
+  private listWhere(filters: ListQuotesDto, user: AuthenticatedUser): Prisma.QuoteWhereInput {
+    return {
       ...this.scopeFor(user),
       ...(filters.kind ? { kind: filters.kind } : {}),
       ...(filters.status ? { status: filters.status } : {}),
@@ -91,6 +123,15 @@ export class QuotesService {
       ...(filters.clientId ? { clientId: filters.clientId } : {}),
       ...(filters.partnerId ? { partnerId: filters.partnerId } : {}),
       ...(filters.insurerId ? { insurerId: filters.insurerId } : {}),
+      ...(filters.modal ? { modal: filters.modal } : {}),
+      ...(filters.shipFrom || filters.shipTo
+        ? {
+            departureForecast: {
+              ...(filters.shipFrom ? { gte: new Date(filters.shipFrom) } : {}),
+              ...(filters.shipTo ? { lte: new Date(`${filters.shipTo}T23:59:59`) } : {}),
+            },
+          }
+        : {}),
       ...(filters.from || filters.to
         ? {
             issueDate: {
@@ -106,6 +147,12 @@ export class QuotesService {
                 ? [{ number: Number(filters.search) }]
                 : []),
               { reference: { contains: filters.search, mode: 'insensitive' as const } },
+              // Processo SIGRA vinculado fora da referência livre.
+              {
+                externalReferences: {
+                  some: { source: 'SIGRA', value: { contains: filters.search, mode: 'insensitive' as const } },
+                },
+              },
               { commodityDescription: { contains: filters.search, mode: 'insensitive' as const } },
               { invoiceNumber: { contains: filters.search, mode: 'insensitive' as const } },
               { client: { legalName: { contains: filters.search, mode: 'insensitive' as const } } },
@@ -113,19 +160,52 @@ export class QuotesService {
           }
         : {}),
     };
+  }
 
+  /** Teto de linhas por exportação — acima disso, refine os filtros. */
+  static readonly EXPORT_LIMIT = 10_000;
+
+  /**
+   * Cotações para exportar (planilha, CSV ou PDF), com os mesmos filtros e busca
+   * da listagem — todas as linhas, não só a página visível.
+   */
+  async exportRows(filters: ListQuotesDto, user: AuthenticatedUser) {
+    const where = this.listWhere(filters, user);
     const [items, total] = await Promise.all([
       this.prisma.quote.findMany({
         where,
         select: listSelect,
         orderBy: { number: 'desc' },
-        skip: (page - 1) * perPage,
-        take: perPage,
+        take: QuotesService.EXPORT_LIMIT,
       }),
       this.prisma.quote.count({ where }),
     ]);
 
-    return { items, total, page, perPage, pages: Math.ceil(total / perPage) };
+    const name = (c: { legalName: string; tradeName: string | null } | null) =>
+      c ? c.tradeName || c.legalName : '';
+
+    const rows = items.map(({ externalReferences, ...q }) => ({
+      process: resolveSigraId(q.reference, externalReferences)?.sigraId ?? null,
+      number: q.number,
+      issueDate: q.issueDate,
+      reference: q.reference ?? '',
+      client: name(q.client),
+      partner: name(q.partner),
+      insurer: name(q.insurer),
+      kind: q.kind,
+      modal: q.modal,
+      status: q.status,
+      position: q.position,
+      salesperson: q.salesperson?.name ?? '',
+      policy: q.policy?.number ?? '',
+      currency: q.currency?.code ?? '',
+      insuredAmount: Number(q.insuredAmount),
+      premiumClient: Number(q.premiumClient),
+      premiumInsurer: Number(q.premiumInsurer),
+      pendingLimitDate: q.pendingLimitDate,
+    }));
+
+    return { rows, total, truncated: total > rows.length };
   }
 
   async findOne(id: string, user: AuthenticatedUser) {
@@ -762,7 +842,7 @@ export class QuotesService {
       const data = await this.sigra.getFullProcess(sigraId);
       if (!data.summary) throw new NotFoundException(`Processo ${sigraId} não encontrado no SIGRA.`);
       draft = mapSigraToQuoteDraft(data);
-    } else if (kind === 'EXPORT_AGENCY') {
+    } else if (kind === 'AGENCY') {
       const agency = await this.sigra.getAgencyProcess(sigraId);
       if (!agency) throw new NotFoundException(`Processo ${sigraId} não encontrado no SIGRA.`);
       draft = mapSigraAgencyToQuoteDraft(agency);
@@ -777,9 +857,11 @@ export class QuotesService {
     const [clientId, currencyId, origin, destinationCountryId, destinationPortId] = await Promise.all([
       this.resolveSigraClient(draft.keys.clientDocument),
       this.resolveCurrencyByCode(draft.keys.currencyCode),
-      this.resolveOriginFromLocode(
-        draft.keys.originLocode, draft.keys.originPortName, draft.suggestion.modal ?? 'SEA',
-      ),
+      draft.keys.originIata
+        ? this.resolveOriginFromIata(draft.keys.originIata, draft.keys.originPortName, draft.keys.originCountryName)
+        : this.resolveOriginFromLocode(
+            draft.keys.originLocode, draft.keys.originPortName, draft.suggestion.modal ?? 'SEA',
+          ),
       draft.keys.destinationCountryIso2
         ? this.resolveCountryByIso2(draft.keys.destinationCountryIso2)
         : this.resolveCountryByName(draft.keys.destinationCountryName),
@@ -789,7 +871,7 @@ export class QuotesService {
     const profile = clientId ? await this.getClientDefaults(clientId, draft.kind) : null;
     const originCountryId = draft.keys.originCountryIso2
       ? await this.resolveCountryByIso2(draft.keys.originCountryIso2)
-      : origin.originCountryId;
+      : origin.originCountryId ?? (await this.resolveCountryByName(draft.keys.originCountryName));
 
     // Importação: destino é a cidade do cliente — a do perfil (último processo) ou,
     // sem perfil, a do cadastro (no legado elas coincidem em 30 de 37 clientes).
@@ -904,14 +986,39 @@ export class QuotesService {
     return currency?.id ?? null;
   }
 
+  /** Por nome, sem diferenciar acento nem caixa ("Malasia" = "Malásia", "QUÊNIA" = "Quênia"). */
   private async resolveCountryByName(name: string | null): Promise<string | null> {
-    if (!name) return null;
-    const country = await this.prisma.country.findFirst({
-      where: { name: { equals: name, mode: 'insensitive' }, active: true },
-      select: { id: true },
+    if (!name?.trim()) return null;
+    const wanted = foldText(name);
+    const countries = await this.prisma.country.findMany({
+      where: { active: true },
+      select: { id: true, name: true },
     });
-    return country?.id ?? null;
+    const exact = countries.find((c) => foldText(c.name) === wanted);
+    if (exact) return exact.id;
+    // Catálogo do SIGRA com complemento ("CHINA, REPUBLICA POPULAR"): o nome do cadastro
+    // como início, em palavra inteira — o mais longo vence ("COREIA DO SUL" antes de "COREIA").
+    const prefix = countries
+      .filter((c) => new RegExp(`^${escapeRegExp(foldText(c.name))}(\\W|$)`).test(wanted))
+      .sort((a, b) => b.name.length - a.name.length)[0];
+    return prefix?.id ?? null;
   }
+
+  /**
+   * Aeroporto de embarque pelo código IATA. Fora do cadastro, cadastra com o nome do
+   * SIGRA (ou o próprio código), desde que o país seja conhecido — como no marítimo.
+   */
+  private async resolveOriginFromIata(iata: string, airportName: string | null, countryName: string | null) {
+    const countryId = await this.resolveCountryByName(countryName);
+    let port = await this.prisma.port.findFirst({ where: { code: iata, modal: 'AIR' } });
+    if (!port && countryId) {
+      port = await this.prisma.port.create({
+        data: { code: iata, name: titleCase(airportName ?? iata), modal: 'AIR', countryId },
+      });
+    }
+    return { originCountryId: port?.countryId ?? countryId, originPortId: port?.id ?? null };
+  }
+
 
   /**
    * `local_embarque` do SIGRA vem como `"<UN/LOCODE> - <nome>"` (ex.:
@@ -948,20 +1055,18 @@ export class QuotesService {
     return country?.id ?? null;
   }
 
-  /**
-   * Id do processo SIGRA da cotação: a referência externa `SIGRA` quando
-   * existir; senão o número de 7 dígitos dentro da referência livre, que é como
-   * o legado sempre registrou (docs/21, rodada 8).
-   */
+  /** Id do processo SIGRA da cotação — ver `resolveSigraId`. */
   private async sigraIdFor(quote: { id: string; reference: string | null }) {
-    const link = await this.prisma.externalReference.findFirst({
+    const links = await this.prisma.externalReference.findMany({
       where: { quoteId: quote.id, source: 'SIGRA' },
     });
-    const fromLink = link ? extractSigraId(link.value) ?? (Number(link.value) || null) : null;
-    if (fromLink) return { sigraId: fromLink, linkedBy: 'link' as const };
+    return resolveSigraId(quote.reference, links);
+  }
 
-    const fromReference = extractSigraId(quote.reference);
-    return fromReference ? { sigraId: fromReference, linkedBy: 'reference' as const } : null;
+  /** Cotação para a tela, com o número do processo SIGRA a que ela aponta (ou `null`). */
+  async findOneForView(id: string, user: AuthenticatedUser) {
+    const quote = await this.findOne(id, user);
+    return { ...quote, sigraId: resolveSigraId(quote.reference, quote.externalReferences)?.sigraId ?? null };
   }
 
   /** Dados brutos do processo de importação no SIGRA vinculado à cotação (`null` sem vínculo). */
@@ -1003,7 +1108,7 @@ export class QuotesService {
         vessel: null,
       };
     }
-    if (kind === 'EXPORT_AGENCY') {
+    if (kind === 'AGENCY') {
       const agency = await this.sigra.getAgencyProcess(found.sigraId);
       const draft = agency ? mapSigraAgencyToQuoteDraft(agency) : null;
       return {
@@ -1062,11 +1167,57 @@ export class QuotesService {
       }),
     ]);
 
-    return { open, approved, overduePendingLimit: pendingLimit };
+    // Operação do mês corrente (pela emissão): o que entrou neste mês, por tipo e situação.
+    const now = new Date();
+    const monthWhere: Prisma.QuoteWhereInput = {
+      ...where,
+      issueDate: {
+        gte: new Date(now.getFullYear(), now.getMonth(), 1),
+        lt: new Date(now.getFullYear(), now.getMonth() + 1, 1),
+      },
+    };
+    const [byKind, byStatus, clients, allByKind, allByStatus] = await Promise.all([
+      this.prisma.quote.groupBy({ by: ['kind'], where: monthWhere, _count: { _all: true } }),
+      this.prisma.quote.groupBy({ by: ['status'], where: monthWhere, _count: { _all: true } }),
+      this.prisma.quote.groupBy({ by: ['clientId'], where: monthWhere }),
+      // Totais gerais — contadores dos filtros rápidos da lista.
+      this.prisma.quote.groupBy({ by: ['kind'], where, _count: { _all: true } }),
+      this.prisma.quote.groupBy({ by: ['status'], where, _count: { _all: true } }),
+    ]);
+    const countOf = <K extends string>(rows: Array<Record<string, unknown> & { _count: { _all: number } }>, field: string, key: K) =>
+      rows.find((r) => r[field] === key)?._count._all ?? 0;
+
+    return {
+      open,
+      approved,
+      overduePendingLimit: pendingLimit,
+      month: {
+        import: countOf(byKind, 'kind', QuoteKind.IMPORT),
+        export: countOf(byKind, 'kind', QuoteKind.EXPORT),
+        provisional: countOf(byStatus, 'status', QuoteStatus.PROVISIONAL),
+        final: countOf(byStatus, 'status', QuoteStatus.FINAL),
+        clients: clients.length,
+        total: byKind.reduce((sum, r) => sum + r._count._all, 0),
+      },
+      totals: {
+        import: countOf(allByKind, 'kind', QuoteKind.IMPORT),
+        export: countOf(allByKind, 'kind', QuoteKind.EXPORT),
+        provisional: countOf(allByStatus, 'status', QuoteStatus.PROVISIONAL),
+        final: countOf(allByStatus, 'status', QuoteStatus.FINAL),
+      },
+    };
   }
 }
 
 /** `"NANSHA"` → `"Nansha"`, `"HONG KONG"` → `"Hong Kong"`. */
 function titleCase(text: string) {
   return text.toLowerCase().replace(/(^|[\s-])(\p{L})/gu, (_, sep: string, ch: string) => sep + ch.toUpperCase());
+}
+
+function foldText(text: string) {
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
+}
+
+function escapeRegExp(text: string) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

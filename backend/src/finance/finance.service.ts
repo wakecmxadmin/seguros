@@ -20,6 +20,32 @@ import {
   RequestInvoiceDto,
   SettleCashRequestDto,
 } from './dto/finance.dto';
+import { resolveSigraId } from '../quotes/sigra-draft-mapper';
+
+/** Vínculo SIGRA da cotação — só para resolver o `sigraId` das listagens. */
+const SIGRA_LINK = { where: { source: 'SIGRA' }, select: { source: true, value: true } } as const;
+
+/** Período `de/até` sobre um campo de data; `undefined` quando não há limite. */
+function dateRange(from?: string, to?: string) {
+  if (!from && !to) return undefined;
+  return {
+    ...(from ? { gte: new Date(from) } : {}),
+    ...(to ? { lte: new Date(`${to}T23:59:59`) } : {}),
+  };
+}
+
+type WithQuoteRef = {
+  endorsement: { quote: { reference: string | null; externalReferences: Array<{ source: string; value: string }> } };
+};
+
+/** Acrescenta o número do processo SIGRA (`sigraId`) a cada linha. */
+function withSigraId<T extends WithQuoteRef>(items: T[]) {
+  return items.map((item) => ({
+    ...item,
+    sigraId:
+      resolveSigraId(item.endorsement.quote.reference, item.endorsement.quote.externalReferences)?.sigraId ?? null,
+  }));
+}
 
 const cashInclude = {
   currency: { select: { id: true, code: true } },
@@ -33,10 +59,13 @@ const cashInclude = {
         select: {
           id: true,
           number: true,
+          reference: true,
           kind: true,
+          modal: true,
           client: { select: { id: true, legalName: true, tradeName: true } },
           partner: { select: { id: true, legalName: true, tradeName: true } },
           insurer: { select: { id: true, legalName: true, tradeName: true } },
+          externalReferences: SIGRA_LINK,
         },
       },
     },
@@ -55,7 +84,10 @@ const commissionInclude = {
         select: {
           id: true,
           number: true,
+          reference: true,
+          kind: true,
           client: { select: { id: true, legalName: true, tradeName: true } },
+          externalReferences: SIGRA_LINK,
         },
       },
     },
@@ -86,42 +118,36 @@ export class FinanceService {
   // Numerário
   // =========================================================================
 
-  async listCashRequests(filters: ListCashRequestsDto, user: AuthenticatedUser) {
-    const page = filters.page ?? 1;
-    const perPage = Math.min(filters.perPage ?? 35, 200);
-
-    const where: Prisma.CashRequestWhereInput = {
-      endorsement: { quote: this.scopeFor(user) },
+  /** Filtros da lista de numerário. */
+  private cashWhere(filters: ListCashRequestsDto, user: AuthenticatedUser): Prisma.CashRequestWhereInput {
+    const contains = { contains: filters.search ?? '', mode: 'insensitive' as const };
+    const created = dateRange(filters.from, filters.to);
+    const paid = dateRange(filters.paymentFrom, filters.paymentTo);
+    return {
+      endorsement: { quote: { ...this.scopeFor(user), ...(filters.kind ? { kind: filters.kind } : {}) } },
       ...(filters.status ? { status: filters.status } : {}),
-      ...(filters.from || filters.to
-        ? {
-            createdAt: {
-              ...(filters.from ? { gte: new Date(filters.from) } : {}),
-              ...(filters.to ? { lte: new Date(`${filters.to}T23:59:59`) } : {}),
-            },
-          }
-        : {}),
+      ...(created ? { createdAt: created } : {}),
+      ...(paid ? { paymentDate: paid } : {}),
       ...(filters.search
         ? {
             OR: [
-              {
-                endorsement: {
-                  number: { contains: filters.search, mode: 'insensitive' as const },
-                },
-              },
-              {
-                endorsement: {
-                  quote: {
-                    client: {
-                      legalName: { contains: filters.search, mode: 'insensitive' as const },
-                    },
-                  },
-                },
-              },
+              { endorsement: { number: contains } },
+              { endorsement: { quote: { client: { legalName: contains } } } },
+              { endorsement: { quote: { client: { tradeName: contains } } } },
+              { endorsement: { quote: { insurer: { legalName: contains } } } },
+              { endorsement: { quote: { reference: contains } } },
+              { endorsement: { quote: { externalReferences: { some: { source: 'SIGRA', value: contains } } } } },
             ],
           }
         : {}),
     };
+  }
+
+  async listCashRequests(filters: ListCashRequestsDto, user: AuthenticatedUser) {
+    const page = filters.page ?? 1;
+    const perPage = Math.min(filters.perPage ?? 35, 200);
+
+    const where = this.cashWhere(filters, user);
 
     const [items, total, totals] = await Promise.all([
       this.prisma.cashRequest.findMany({
@@ -139,7 +165,7 @@ export class FinanceService {
     ]);
 
     return {
-      items,
+      items: withSigraId(items),
       total,
       page,
       perPage,
@@ -369,24 +395,40 @@ export class FinanceService {
   // Comissões
   // =========================================================================
 
+  /** Filtros da lista de comissões — compartilhados com o extrato. */
+  private commissionWhere(filters: ListCommissionsDto, user: AuthenticatedUser): Prisma.CommissionWhereInput {
+    const contains = { contains: filters.search ?? '', mode: 'insensitive' as const };
+    const created = dateRange(filters.from, filters.to);
+    const paid = dateRange(filters.paymentFrom, filters.paymentTo);
+    return {
+      endorsement: { quote: { ...this.scopeFor(user), ...(filters.kind ? { kind: filters.kind } : {}) } },
+      ...(filters.status ? { status: filters.status } : {}),
+      ...(filters.beneficiary ? { beneficiary: filters.beneficiary } : {}),
+      ...(filters.companyId ? { companyId: filters.companyId } : {}),
+      ...(created ? { createdAt: created } : {}),
+      ...(paid ? { paymentDate: paid } : {}),
+      ...(filters.search
+        ? {
+            OR: [
+              { company: { legalName: contains } },
+              { company: { tradeName: contains } },
+              { employee: { name: contains } },
+              { invoiceNumber: contains },
+              { endorsement: { number: contains } },
+              { endorsement: { quote: { client: { legalName: contains } } } },
+              { endorsement: { quote: { reference: contains } } },
+              { endorsement: { quote: { externalReferences: { some: { source: 'SIGRA', value: contains } } } } },
+            ],
+          }
+        : {}),
+    };
+  }
+
   async listCommissions(filters: ListCommissionsDto, user: AuthenticatedUser) {
     const page = filters.page ?? 1;
     const perPage = Math.min(filters.perPage ?? 35, 200);
 
-    const where: Prisma.CommissionWhereInput = {
-      endorsement: { quote: this.scopeFor(user) },
-      ...(filters.status ? { status: filters.status } : {}),
-      ...(filters.beneficiary ? { beneficiary: filters.beneficiary } : {}),
-      ...(filters.companyId ? { companyId: filters.companyId } : {}),
-      ...(filters.from || filters.to
-        ? {
-            createdAt: {
-              ...(filters.from ? { gte: new Date(filters.from) } : {}),
-              ...(filters.to ? { lte: new Date(`${filters.to}T23:59:59`) } : {}),
-            },
-          }
-        : {}),
-    };
+    const where = this.commissionWhere(filters, user);
 
     const [items, total, totals] = await Promise.all([
       this.prisma.commission.findMany({
@@ -404,7 +446,7 @@ export class FinanceService {
     ]);
 
     return {
-      items,
+      items: withSigraId(items),
       total,
       page,
       perPage,
@@ -489,19 +531,8 @@ export class FinanceService {
    * pedido na reunião (docs/12-reuniao-cliente.md, item 7).
    */
   async commissionStatement(filters: ListCommissionsDto, user: AuthenticatedUser) {
-    const where: Prisma.CommissionWhereInput = {
-      endorsement: { quote: this.scopeFor(user) },
-      ...(filters.status ? { status: filters.status } : {}),
-      ...(filters.beneficiary ? { beneficiary: filters.beneficiary } : {}),
-      ...(filters.from || filters.to
-        ? {
-            createdAt: {
-              ...(filters.from ? { gte: new Date(filters.from) } : {}),
-              ...(filters.to ? { lte: new Date(`${filters.to}T23:59:59`) } : {}),
-            },
-          }
-        : {}),
-    };
+    // Mesmos filtros da lista — antes o extrato ignorava o favorecido (`companyId`) e não tinha busca.
+    const where = this.commissionWhere(filters, user);
 
     const commissions = await this.prisma.commission.findMany({
       where,
@@ -590,6 +621,20 @@ export class FinanceService {
       }),
     ]);
 
-    return { cashToSend: toSend, cashSent: sent, commissionsPending };
+    // Totais por status — contadores dos filtros rápidos das listas.
+    const [cashByStatus, commissionsByStatus] = await Promise.all([
+      this.prisma.cashRequest.groupBy({ by: ['status'], where: scope, _count: { _all: true } }),
+      this.prisma.commission.groupBy({ by: ['status'], where: scope, _count: { _all: true } }),
+    ]);
+    const counts = (rows: Array<{ status: string; _count: { _all: number } }>) =>
+      Object.fromEntries(rows.map((r) => [r.status, r._count._all])) as Record<string, number>;
+
+    return {
+      cashToSend: toSend,
+      cashSent: sent,
+      commissionsPending,
+      cashByStatus: counts(cashByStatus),
+      commissionsByStatus: counts(commissionsByStatus),
+    };
   }
 }

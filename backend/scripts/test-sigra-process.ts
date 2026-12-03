@@ -75,7 +75,7 @@ async function main() {
 
       step('Rascunho que o formulário de cotação receberia (mapSigraToQuoteDraft)');
       console.log(JSON.stringify(mapSigraToQuoteDraft(data), null, 2));
-    } else if (kind === 'EXPORT_AGENCY') {
+    } else if (kind === 'AGENCY') {
       step(`getAgencyProcess(${sigraId}) — age_processo (exportação com seguro)`);
       const agency = await service.getAgencyProcess(sigraId);
       console.log(JSON.stringify(agency, null, 2));

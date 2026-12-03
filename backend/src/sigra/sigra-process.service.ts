@@ -278,7 +278,7 @@ export class SigraProcessService {
     const row = rows[0];
     if (!row) return null;
     if (row.imp) return 'IMPORT';
-    if (row.age) return 'EXPORT_AGENCY';
+    if (row.age) return 'AGENCY';
     if (row.exp) return 'EXPORT_CUSTOMS';
     return 'OTHER';
   }
@@ -309,8 +309,12 @@ export class SigraProcessService {
       departure_date: string | null;
       arrival_date: string | null;
       cd_due: string | null;
+      tipo: string | null;
+      origin_country_name: string | null;
+      currency_code: string | null;
+      freight_sold: string | null;
     }>(
-      `SELECT a.id, proc.codigo,
+      `SELECT a.id, proc.codigo, a.tipo,
               cli.cnpj AS client_document, cli.razao_social AS client_name,
               a.codigo_parceiro, inc.codigo AS incoterm_code, a.id_modal, a.tipo_carga,
               a.origem, a.destino, a.destino_final,
@@ -319,12 +323,17 @@ export class SigraProcessService {
               to_char(coalesce(a.dt_confirmacao_chegada_porto_destino, a.dt_confirmacao_chegada_destino,
                                a.dt_previsao_chegada_porto_destino, a.dt_previsao_chegada_destino),
                       'YYYY-MM-DD') AS arrival_date,
-              a.cd_due
+              a.cd_due,
+              to_jsonb(po) ->> 'nome' AS origin_country_name,
+              to_jsonb(m) ->> 'sigla' AS currency_code,
+              a.vl_subtotal_venda AS freight_sold
        FROM pinho.age_processo a
        JOIN pinho.processo proc          ON proc.id = a.id
        LEFT JOIN pinho.sis_empresa cli   ON cli.id = proc.id_parceiro
        LEFT JOIN global.sx_incoterms inc ON inc.id = a.id_incoterms
        LEFT JOIN global.op_navio n       ON n.id = a.id_navio
+       LEFT JOIN global.sx_pais po       ON po.id = a.id_pais_origem
+       LEFT JOIN global.sx_moeda m       ON m.id = a.id_moeda_calculo_total
        WHERE a.id = $1`,
       [sigraId],
     );
@@ -350,6 +359,10 @@ export class SigraProcessService {
       departureDate: row.departure_date,
       arrivalDate: row.arrival_date,
       dueNumber: row.cd_due,
+      direction: /^imp/i.test(row.tipo ?? '') ? 'IMPORT' : 'EXPORT',
+      originCountryName: row.origin_country_name,
+      currencyCode: row.currency_code,
+      freightSold: row.freight_sold,
     };
   }
 

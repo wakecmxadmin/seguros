@@ -126,7 +126,8 @@ export interface SigraFullProcess {
 }
 
 /** Onde o processo mora no SIGRA (docs/21 — rodadas 8 a 11). */
-export type SigraProcessKind = 'IMPORT' | 'EXPORT_AGENCY' | 'EXPORT_CUSTOMS' | 'OTHER';
+/** `AGENCY`: agenciamento de carga — de importação ou de exportação (`age_processo.tipo`). */
+export type SigraProcessKind = 'IMPORT' | 'AGENCY' | 'EXPORT_CUSTOMS' | 'OTHER';
 
 /**
  * Exportação com seguro: fica no agenciamento (`pinho.age_processo`), não no
@@ -154,6 +155,20 @@ export interface SigraAgencyProcess {
   departureDate: string | null;
   arrivalDate: string | null;
   dueNumber: string | null;
+  /**
+   * `age_processo.tipo`: "Importação" ou "Exportação". A Pinho também agencia o frete
+   * de importações cujo despacho é de outro despachante — sem `imp_processo`.
+   */
+  direction?: 'IMPORT' | 'EXPORT';
+  /** `id_pais_origem` → `global.sx_pais.nome`. */
+  originCountryName?: string | null;
+  /** Moeda dos valores do agenciamento (`id_moeda_calculo_total` → `sx_moeda.sigla`). */
+  currencyCode?: string | null;
+  /**
+   * `vl_subtotal_venda` — na importação bate com o frete segurado do legado em 4 de 6
+   * processos conferidos (03/12/2026); na exportação não bate, e não é usado.
+   */
+  freightSold?: string | null;
 }
 
 /** PDF anexado ao processo: `op_processo_documento` → `op_documento` → `sis_arquivo`. */

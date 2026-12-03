@@ -6,7 +6,7 @@ import {
   EndorsementType,
   Prisma,
 } from '@prisma/client';
-import ExcelJS from 'exceljs';
+import { workbook, type Column } from '../common/spreadsheet';
 import { PrismaService } from '../prisma/prisma.service';
 import { FxService } from '../fx/fx.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
@@ -441,63 +441,4 @@ export class ReportsService {
 
 // ---------------------------------------------------------------------------
 
-interface Column<T> {
-  header: string;
-  value: (row: T) => string | number | Date | null;
-  format?: 'money' | 'rate' | 'percent' | 'date';
-  width?: number;
-  total?: string;
-}
-
-const FORMATS = {
-  money: '#,##0.00',
-  rate: '0.0000',
-  percent: '0.00"%"',
-  date: 'dd/mm/yyyy',
-};
-
 const br = (iso: string) => iso.split('-').reverse().join('/');
-
-/**
- * Planilha com números de verdade — o Excel do legado levava os valores como
- * texto já formatado ("1.234,56"), o que impedia somar no próprio Excel.
- */
-async function workbook<T>(
-  sheetName: string,
-  title: string,
-  columns: Column<T>[],
-  rows: T[],
-  totals: Record<string, unknown>,
-) {
-  const book = new ExcelJS.Workbook();
-  const sheet = book.addWorksheet(sheetName, { views: [{ state: 'frozen', ySplit: 3 }] });
-
-  sheet.getCell('A1').value = title;
-  sheet.getCell('A1').font = { bold: true, size: 13 };
-
-  const header = sheet.getRow(3);
-  columns.forEach((col, i) => {
-    const cell = header.getCell(i + 1);
-    cell.value = col.header;
-    cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F3A5F' } };
-    cell.alignment = { vertical: 'middle', wrapText: true };
-    sheet.getColumn(i + 1).width = col.width ?? 16;
-    if (col.format) sheet.getColumn(i + 1).numFmt = FORMATS[col.format];
-  });
-  header.height = 30;
-
-  for (const row of rows) {
-    sheet.addRow(columns.map((col) => col.value(row) ?? null));
-  }
-
-  const totalRow = sheet.addRow(
-    columns.map((col, i) => (i === 0 ? 'Total' : col.total ? (totals[col.total] as number) ?? null : null)),
-  );
-  totalRow.font = { bold: true };
-  totalRow.eachCell((cell) => {
-    cell.border = { top: { style: 'thin' } };
-  });
-
-  return Buffer.from(await book.xlsx.writeBuffer());
-}

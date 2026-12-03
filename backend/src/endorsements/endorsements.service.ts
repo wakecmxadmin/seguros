@@ -26,6 +26,7 @@ import {
   ListEndorsementsDto,
 } from './dto/endorsements.dto';
 import { extensionFigures } from './extension-math';
+import { resolveSigraId } from '../quotes/sigra-draft-mapper';
 
 const listInclude = {
   currency: { select: { id: true, code: true } },
@@ -34,8 +35,11 @@ const listInclude = {
     select: {
       id: true,
       number: true,
+      reference: true,
       kind: true,
       modal: true,
+      // Só para resolver o processo SIGRA da cotação (`sigraId` na listagem).
+      externalReferences: { where: { source: 'SIGRA' }, select: { source: true, value: true } },
       client: { select: { id: true, legalName: true, tradeName: true } },
       partner: { select: { id: true, legalName: true, tradeName: true } },
       insurer: { select: { id: true, legalName: true, tradeName: true } },
@@ -84,12 +88,30 @@ export class EndorsementsService {
             },
           }
         : {}),
+      ...(filters.berthingFrom || filters.berthingTo
+        ? {
+            berthingDate: {
+              ...(filters.berthingFrom ? { gte: new Date(filters.berthingFrom) } : {}),
+              ...(filters.berthingTo ? { lte: new Date(`${filters.berthingTo}T23:59:59`) } : {}),
+            },
+          }
+        : {}),
       ...(filters.search
         ? {
             OR: [
               { number: { contains: filters.search, mode: 'insensitive' as const } },
               { blNumber: { contains: filters.search, mode: 'insensitive' as const } },
               { containerNumber: { contains: filters.search, mode: 'insensitive' as const } },
+              { vessel: { name: { contains: filters.search, mode: 'insensitive' as const } } },
+              // Processo: referência livre da cotação (onde o legado anota o nº SIGRA) e o vínculo SIGRA.
+              { quote: { reference: { contains: filters.search, mode: 'insensitive' as const } } },
+              {
+                quote: {
+                  externalReferences: {
+                    some: { source: 'SIGRA', value: { contains: filters.search, mode: 'insensitive' as const } },
+                  },
+                },
+              },
               {
                 quote: {
                   client: {
@@ -120,8 +142,13 @@ export class EndorsementsService {
       this.prisma.endorsement.count({ where }),
     ]);
 
+    const withSigra = items.map((item) => ({
+      ...item,
+      sigraId: resolveSigraId(item.quote.reference, item.quote.externalReferences)?.sigraId ?? null,
+    }));
+
     return {
-      items: await this.withDeadlines(items),
+      items: await this.withDeadlines(withSigra),
       total,
       page,
       perPage,
@@ -725,11 +752,28 @@ export class EndorsementsService {
       },
     });
 
+    // Totais para os contadores dos filtros rápidos da lista.
+    const [byType, pendingAll, extended] = await Promise.all([
+      this.prisma.endorsement.groupBy({ by: ['type'], where: scope, _count: { _all: true } }),
+      this.prisma.endorsement.count({ where: { ...scope, position: EndorsementPosition.PENDING } }),
+      this.prisma.endorsement.count({
+        where: { ...scope, type: EndorsementType.FINAL, extensions: { some: { canceledAt: null } } },
+      }),
+    ]);
+    const typeCount = (type: EndorsementType) => byType.find((r) => r.type === type)?._count._all ?? 0;
+
     return {
       pendingProvisionals: pending,
       provisionalsWithBalance: withBalance,
       finalsInFollowUp: followUp,
       overdueTfa,
+      totals: {
+        provisional: typeCount(EndorsementType.PROVISIONAL),
+        final: typeCount(EndorsementType.FINAL),
+        pending: pendingAll,
+        extended,
+        withBalance,
+      },
     };
   }
 }

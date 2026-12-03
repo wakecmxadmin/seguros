@@ -7,6 +7,45 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <title>Pinho Seguros</title>
+    <link id="favicon" rel="icon" type="image/svg+xml" href="/favicons/favicon-light.svg" />
+    <script>
+      // Favicon provisório: alterna entre as variantes para escolher a definitiva.
+      // Use ?favicon=<nome> na URL (fica salvo) ou Alt+Shift+F para passar para a próxima.
+      (function () {
+        var variants = {
+          clara: ['/favicons/favicon-light.svg', 'image/svg+xml'],
+          reduzida: ['/favicons/favicon-reduced.svg', 'image/svg+xml'],
+          transparente: ['/favicons/favicon-transparent.svg', 'image/svg+xml'],
+          favicon: ['/favicons/favicon.svg', 'image/svg+xml'],
+          ico: ['/favicons/favicon.ico', 'image/x-icon'],
+          preto: ['/favicons/app-icon-preto.svg', 'image/svg+xml'],
+          marinho: ['/favicons/app-icon-marinho.svg', 'image/svg+xml'],
+          branco: ['/favicons/app-icon-branco.svg', 'image/svg+xml'],
+        };
+        var names = Object.keys(variants);
+        var fallback = 'clara';
+        function apply(name, save) {
+          if (!variants[name]) name = fallback;
+          var link = document.getElementById('favicon');
+          link.href = variants[name][0];
+          link.type = variants[name][1];
+          if (save) try { localStorage.setItem('faviconChoice', name); } catch (e) {}
+          console.info('[favicon] ' + name);
+          return name;
+        }
+        var fromUrl = null, saved = null;
+        try {
+          fromUrl = new URLSearchParams(location.search).get('favicon');
+          saved = localStorage.getItem('faviconChoice');
+        } catch (e) {}
+        var current = apply(fromUrl || saved, !!fromUrl);
+        document.addEventListener('keydown', function (e) {
+          if (e.altKey && e.shiftKey && e.code === 'KeyF') {
+            current = apply(names[(names.indexOf(current) + 1) % names.length], true);
+          }
+        });
+      })();
+    </script>
     <script>
       // Aplica o tema antes do React montar, para não piscar o modo claro.
       try {

@@ -15,6 +15,7 @@
     "seed": "ts-node -P prisma/tsconfig.json prisma/seed.ts",
     "seed:catalog": "ts-node -P prisma/tsconfig.json prisma/seed-catalog.ts",
     "sigra:test": "ts-node scripts/test-sigra-process.ts",
+    "sigra:samples": "ts-node scripts/sigra-samples.ts",
     "import:legacy": "ts-node -P prisma/tsconfig.json prisma/import-legacy.ts",
     "seed:client-defaults": "ts-node prisma/seed-client-defaults.ts"
   },

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { ArrowLeft, Check, FileDown, Save } from 'lucide-react';
+import { Check, FileDown, Save } from 'lucide-react';
 import { Page } from '@/components/ui/page';
 import { Button } from '@/components/ui/button';
 import { Loading, LoadError } from '@/components/ui/states';
@@ -10,7 +10,8 @@ import { api, errorMessage } from '@/lib/api';
 import { formatMoney, formatRate } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/stores/auth';
-import { QuoteKind } from '@/lib/enums';
+import { QuoteKind, QuoteStatus } from '@/lib/enums';
+import { Badge } from '@/components/ui/badge';
 import { QuoteSummary } from './QuoteSummary';
 import {
   emptyQuote,
@@ -26,7 +27,9 @@ import { StepCargo } from './steps/StepCargo';
 import { StepFinancial } from './steps/StepFinancial';
 import { StepRates } from './steps/StepRates';
 import { CommunicationPanel } from './communications/CommunicationPanel';
-import { SigraOverviewCard } from './SigraOverviewCard';
+import { SigraDocuments, SigraProcessHeader } from './SigraOverviewCard';
+import { QuoteQuickSwitch } from './QuoteQuickSwitch';
+import { KindBadge, STATUS_STYLE } from './QuoteList';
 import type { SigraDraft } from './SigraPullPanel';
 
 const STEPS = [
@@ -185,6 +188,8 @@ export default function QuoteForm() {
     },
     onSuccess: async ({ data }) => {
       queryClient.invalidateQueries({ queryKey: ['quotes'] });
+      // Recarrega a cotação aberta: o título depende do processo SIGRA lido da referência.
+      queryClient.invalidateQueries({ queryKey: ['quote', data.id] });
 
       if (!isEditing && sigraDraft) {
         try {
@@ -287,23 +292,42 @@ export default function QuoteForm() {
 
   return (
     <Page
-      fluid
+      backTo="/quotes"
+      backLabel="Cotações"
+      crumb={
+        isEditing && existing ? (
+          <QuoteQuickSwitch
+            currentId={existing.id}
+            currentLabel={existing.sigraId ? String(existing.sigraId) : `Cotação ${existing.number}`}
+          />
+        ) : !isEditing ? (
+          <span className="font-medium text-foreground">Nova cotação</span>
+        ) : undefined
+      }
+      titleAside={
+        isEditing && existing ? (
+          <>
+            <Badge variant={STATUS_STYLE[existing.status as keyof typeof STATUS_STYLE].variant} dot>
+              {QuoteStatus[existing.status as keyof typeof QuoteStatus]}
+            </Badge>
+            <KindBadge kind={existing.kind as keyof typeof QuoteKind} />
+          </>
+        ) : undefined
+      }
       title={
         isEditing
-          ? `Cotação ${existing?.number}`
+          ? existing?.sigraId
+            ? `Processo ${existing.sigraId}`
+            : `Cotação ${existing?.number ?? ''}`
           : `Nova cotação — ${QuoteKind[values.kind]}`
       }
       description={
         isEditing
-          ? undefined
+          ? <SigraProcessHeader quoteId={id!} />
           : 'Preencha as etapas na ordem que preferir; o cálculo atualiza sozinho.'
       }
       actions={
         <div className="flex items-center gap-2">
-          <Button variant="ghost" onClick={() => navigate('/quotes')}>
-            <ArrowLeft className="h-4 w-4" />
-            Voltar
-          </Button>
           {isEditing && existing?.calculatedAt && can('document:generate') && (
             <Button
               variant="outline"
@@ -418,11 +442,11 @@ export default function QuoteForm() {
         </div>
 
         {!isCommunicationStep && (
-          // Coluna lateral fixa como um todo, com rolagem própria: o card do SIGRA
-          // pode passar da altura da tela (lista de documentos longa).
+          // Coluna lateral fixa como um todo, com rolagem própria: a lista de
+          // documentos do SIGRA pode passar da altura da tela.
           <div className="lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto lg:pb-1 [scrollbar-width:thin]">
             <QuoteSummary result={result} calculating={calculating} currencyCode={currencyCode} />
-            {isEditing && <SigraOverviewCard quoteId={id!} />}
+            {isEditing && <SigraDocuments quoteId={id!} />}
           </div>
         )}
       </div>

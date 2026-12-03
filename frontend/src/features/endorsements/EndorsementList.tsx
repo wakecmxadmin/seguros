@@ -1,18 +1,42 @@
-import { useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Anchor, Printer, Search, Wallet } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { AlertTriangle, Printer } from 'lucide-react';
 import { useAuth } from '@/stores/auth';
 import { Page } from '@/components/ui/page';
-import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { DataTable, type Column } from '@/components/ui/table';
 import { EmptyState, Loading, LoadError } from '@/components/ui/states';
+import { Pagination } from '@/components/ui/pagination';
+import { Kpi, KpiGroup } from '@/components/ui/kpi';
+import {
+  chipsNotInQuick,
+  FilterChips,
+  FilterTrigger,
+  ListToolbar,
+  QuickFilterPills,
+  removeChip,
+  SearchPill,
+  toggleQuickFilter,
+  type QuickFilter,
+} from '@/components/ui/list-toolbar';
 import { api, errorMessage } from '@/lib/api';
 import { formatDate, formatMoney } from '@/lib/format';
+import { Modal } from '@/lib/enums';
+import { useSessionState } from '@/lib/use-session-state';
+import { cn } from '@/lib/utils';
+import { KindBadge } from '../quotes/QuoteList';
 import { EndorsementDrawer } from './EndorsementDrawer';
 import { EndorsementSelectionDialog } from './EndorsementSelectionDialog';
+import {
+  EMPTY_ENDORSEMENT_FILTERS,
+  endorsementFilterChips,
+  EndorsementFiltersPopover,
+  endorsementFiltersToParams,
+  type EndorsementFilters,
+} from './EndorsementFilters';
+
+type CompanyName = { legalName: string; tradeName: string | null };
 
 export interface EndorsementRow {
   id: string;
@@ -32,6 +56,8 @@ export interface EndorsementRow {
   premiumInsurer: string;
   balance: string;
   balancePercent: string;
+  /** Número do processo no SIGRA da cotação de origem, quando houver. */
+  sigraId: number | null;
   /** Prorrogações ativas (só definitivas). */
   extensions?: { sequence: number }[];
   currency: { code: string } | null;
@@ -40,9 +66,10 @@ export interface EndorsementRow {
     id: string;
     number: number;
     kind: 'IMPORT' | 'EXPORT';
-    client: { legalName: string; tradeName: string | null };
-    partner: { legalName: string; tradeName: string | null } | null;
-    insurer: { legalName: string; tradeName: string | null } | null;
+    modal: keyof typeof Modal;
+    client: CompanyName;
+    partner: CompanyName | null;
+    insurer: CompanyName | null;
   };
 }
 
@@ -55,37 +82,85 @@ export const POSITION_LABEL = {
   CANCELED: 'Cancelada',
 };
 
-const POSITION_VARIANT: Record<string, 'warning' | 'neutral' | 'success' | 'danger'> = {
-  PENDING: 'warning',
-  FOLLOW_UP: 'neutral',
-  SETTLED: 'success',
-  CANCELED: 'danger',
+/** Posição como texto colorido — o mesmo padrão da coluna Situação das cotações. */
+const POSITION_TEXT: Record<EndorsementRow['position'], string> = {
+  PENDING: 'text-warning',
+  FOLLOW_UP: 'text-muted-foreground',
+  SETTLED: 'text-success',
+  CANCELED: 'text-danger',
 };
 
+const nameOf = (c: CompanyName | null) => (c ? c.tradeName || c.legalName : null);
+
+const muted = <span className="text-muted-foreground">—</span>;
+
+/** Prazo contado da atracação; vencido fica em vermelho com alerta. */
+function Deadline({ date, late }: { date: string | null; late: boolean }) {
+  if (!date) return muted;
+  return (
+    <span
+      className={cn(
+        'tabular inline-flex items-center gap-1',
+        late ? 'font-medium text-danger' : 'text-muted-foreground',
+      )}
+    >
+      {late && <AlertTriangle className="h-3.5 w-3.5 shrink-0" />}
+      {formatDate(date)}
+    </span>
+  );
+}
+
 export default function EndorsementList() {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const [selecting, setSelecting] = useState(false);
-  const [search, setSearch] = useState('');
-  // Filtros iniciais pela URL — a tela de Pendências abre a listagem já filtrada.
   const [params] = useSearchParams();
-  const [type, setType] = useState(params.get('type') ?? '');
-  const [position, setPosition] = useState(params.get('position') ?? '');
   const [selectedId, setSelectedId] = useState<string | null>(params.get('open'));
 
+  // Busca, filtros e paginação ficam salvos na sessão, por usuário.
+  const [view, setView] = useSessionState(`endorsements-list:${user?.id ?? 'anon'}`, {
+    search: '',
+    filters: EMPTY_ENDORSEMENT_FILTERS,
+    page: 1,
+    perPage: 50 as number,
+  });
+  const { search, filters, page, perPage } = view;
+  const setSearch = (value: string) => setView((v) => ({ ...v, search: value, page: 1 }));
+  const setPage = (value: number) => setView((v) => ({ ...v, page: value }));
+  const setPerPage = (value: number) => setView((v) => ({ ...v, perPage: value, page: 1 }));
+  const applyFilters = (next: EndorsementFilters) => setView((v) => ({ ...v, filters: next, page: 1 }));
+
+  // Filtros vindos pela URL (a tela de Pendências abre a lista já filtrada) têm
+  // prioridade sobre os salvos na sessão.
+  useEffect(() => {
+    const type = params.get('type');
+    const position = params.get('position');
+    if (type || position) {
+      applyFilters({ ...EMPTY_ENDORSEMENT_FILTERS, type: type ?? '', position: position ?? '' });
+    }
+    // Só na chegada à tela.
+  }, []);
+
   const { data, isLoading, isError, error } = useQuery({
-    queryKey: ['endorsements', search, type, position],
+    queryKey: ['endorsements', search, filters, page, perPage],
     queryFn: async () => {
       const { data } = await api.get('/endorsements', {
         params: {
           ...(search ? { search } : {}),
-          ...(type === 'EXTENDED' ? { extended: 'true' } : type ? { type } : {}),
-          ...(position ? { position } : {}),
-          perPage: 50,
+          ...endorsementFiltersToParams(filters),
+          page,
+          perPage,
         },
       });
-      return data as { items: EndorsementRow[]; total: number };
+      return data as { items: EndorsementRow[]; total: number; page: number; pages: number };
     },
+    // Mantém a página anterior na tela enquanto a próxima carrega.
+    placeholderData: keepPreviousData,
   });
+
+  // Página salva que deixou de existir (a lista encolheu): vai para a última.
+  useEffect(() => {
+    if (data && data.pages > 0 && page > data.pages) setPage(data.pages);
+  }, [data, page]);
 
   const { data: summary } = useQuery({
     queryKey: ['endorsements-summary'],
@@ -96,48 +171,130 @@ export default function EndorsementList() {
         provisionalsWithBalance: number;
         finalsInFollowUp: number;
         overdueTfa: number;
+        totals: { provisional: number; final: number; pending: number; extended: number; withBalance: number };
       };
     },
   });
 
   const items = data?.items ?? [];
+  const chips = endorsementFilterChips(filters);
+  const hasFilters = chips.length > 0;
+
+  const quickFilters: QuickFilter<EndorsementFilters>[] = [
+    {
+      label: 'Provisórias',
+      fields: ['type'],
+      active: filters.type === 'PROVISIONAL',
+      set: { type: 'PROVISIONAL' },
+      count: summary?.totals.provisional,
+      dot: 'bg-provisional',
+    },
+    {
+      label: 'Definitivas',
+      fields: ['type'],
+      active: filters.type === 'FINAL',
+      set: { type: 'FINAL' },
+      count: summary?.totals.final,
+      dot: 'bg-final',
+    },
+    {
+      label: 'Em prorrogação',
+      fields: ['type'],
+      active: filters.type === 'EXTENDED',
+      set: { type: 'EXTENDED' },
+      count: summary?.totals.extended,
+    },
+    {
+      label: 'Pendentes',
+      fields: ['position'],
+      active: filters.position === 'PENDING',
+      set: { position: 'PENDING' },
+      count: summary?.totals.pending,
+      dot: 'bg-warning',
+    },
+    {
+      label: 'Com saldo',
+      fields: ['withBalance'],
+      active: filters.withBalance === 'true',
+      set: { withBalance: 'true' },
+      count: summary?.totals.withBalance,
+    },
+  ];
+  const visibleChips = chipsNotInQuick(chips, quickFilters);
 
   const columns: Column<EndorsementRow>[] = [
     {
       key: 'number',
       header: 'Averbação',
-      width: '140px',
+      render: (row) => <span className="tabular font-medium">{row.number}</span>,
+    },
+    {
+      key: 'process',
+      header: 'Processo',
+      // Link para o processo: o clique navega para a cotação em vez de abrir o
+      // painel da averbação (stopPropagation impede o clique de chegar à linha).
       render: (row) => (
-        <div>
-          <span className="tabular block font-medium text-foreground">{row.number}</span>
-          <span className="block text-[12px] text-muted-foreground">
-            proc. {row.quote.number} · {formatDate(row.issuedAt)}
-          </span>
-        </div>
+        <Link
+          to={`/quotes/${row.quote.id}`}
+          onClick={(e) => e.stopPropagation()}
+          title={row.sigraId ? 'Abrir o processo' : 'Abrir a cotação (sem processo SIGRA vinculado)'}
+          className={cn(
+            'tabular rounded-sm underline-offset-2 transition-colors hover:text-navy hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+            !row.sigraId && 'text-muted-foreground',
+          )}
+        >
+          {row.sigraId ?? `Cot. ${row.quote.number}`}
+        </Link>
       ),
+    },
+    {
+      key: 'issuedAt',
+      header: 'Emissão',
+      render: (row) => <span className="tabular text-muted-foreground">{formatDate(row.issuedAt)}</span>,
     },
     {
       key: 'client',
       header: 'Cliente',
-      render: (row) => (
-        <div className="min-w-0">
-          <span className="block truncate text-foreground">
-            {row.quote.client.tradeName || row.quote.client.legalName}
+      render: (row) => {
+        const client = nameOf(row.quote.client)!;
+        const partner = nameOf(row.quote.partner);
+        return (
+          <span
+            className="block max-w-[220px] truncate"
+            title={partner ? `${client} — via ${partner}` : client}
+          >
+            {client}
           </span>
-          {row.quote.partner && (
-            <span className="block truncate text-[12px] text-muted-foreground">
-              via {row.quote.partner.tradeName || row.quote.partner.legalName}
-            </span>
-          )}
-        </div>
+        );
+      },
+    },
+    {
+      key: 'insurer',
+      header: 'Seguradora',
+      render: (row) =>
+        row.quote.insurer ? (
+          <span className="block max-w-[140px] truncate" title={nameOf(row.quote.insurer)!}>
+            {nameOf(row.quote.insurer)}
+          </span>
+        ) : (
+          muted
+        ),
+    },
+    {
+      key: 'kind',
+      header: 'Operação',
+      render: (row) => (
+        <span className="inline-flex items-center gap-2">
+          <KindBadge kind={row.quote.kind} />
+          <span className="text-[12.5px] text-muted-foreground">{Modal[row.quote.modal]}</span>
+        </span>
       ),
     },
     {
       key: 'type',
       header: 'Tipo',
-      width: '160px',
       render: (row) => (
-        <div className="flex flex-wrap items-center gap-1">
+        <span className="inline-flex items-center gap-1">
           <Badge variant={row.type === 'PROVISIONAL' ? 'provisional' : 'final'} dot>
             {TYPE_LABEL[row.type]}
           </Badge>
@@ -146,18 +303,42 @@ export default function EndorsementList() {
               PRG-{row.extensions[row.extensions.length - 1].sequence}
             </Badge>
           )}
-        </div>
+        </span>
       ),
     },
     {
       key: 'position',
       header: 'Posição',
-      width: '120px',
-      render: (row) => (
-        <Badge variant={POSITION_VARIANT[row.position] ?? 'neutral'}>
-          {POSITION_LABEL[row.position]}
-        </Badge>
-      ),
+      render: (row) => <span className={POSITION_TEXT[row.position]}>{POSITION_LABEL[row.position]}</span>,
+    },
+    {
+      key: 'vessel',
+      header: 'Navio',
+      render: (row) =>
+        row.vessel ? (
+          <span className="block max-w-[140px] truncate" title={row.vessel.name}>
+            {row.vessel.name}
+          </span>
+        ) : (
+          muted
+        ),
+    },
+    {
+      key: 'bl',
+      header: 'BL',
+      render: (row) =>
+        row.blNumber ? (
+          <span
+            className="tabular block max-w-[130px] truncate"
+            title={[row.blNumber, row.containerNumber && `Container ${row.containerNumber}`]
+              .filter(Boolean)
+              .join(' · ')}
+          >
+            {row.blNumber}
+          </span>
+        ) : (
+          muted
+        ),
     },
     {
       key: 'insuredAmount',
@@ -171,11 +352,17 @@ export default function EndorsementList() {
       ),
     },
     {
+      key: 'premium',
+      header: 'Prêmio',
+      numeric: true,
+      render: (row) => formatMoney(row.premiumClient),
+    },
+    {
       key: 'balance',
       header: 'Saldo',
       numeric: true,
       render: (row) => {
-        if (row.type === 'FINAL') return <span className="text-muted-foreground">—</span>;
+        if (row.type === 'FINAL') return muted;
         const percent = Number(row.balancePercent);
         return (
           <span className={percent === 0 ? 'text-muted-foreground' : 'text-foreground'}>
@@ -188,152 +375,110 @@ export default function EndorsementList() {
     {
       key: 'berthing',
       header: 'Atracação',
-      width: '120px',
       render: (row) =>
         row.berthingDate ? (
-          <span className="tabular inline-flex items-center gap-1 text-muted-foreground">
-            <Anchor className="h-3.5 w-3.5" />
-            {formatDate(row.berthingDate)}
-          </span>
+          <span className="tabular text-muted-foreground">{formatDate(row.berthingDate)}</span>
         ) : (
-          <span className="text-muted-foreground">—</span>
+          muted
         ),
     },
     {
-      key: 'deadlines',
-      header: 'Prazos',
-      width: '150px',
-      render: (row) => {
-        // Sem atracação não há contagem: os dois prazos partem dela.
-        if (!row.berthingDate) {
-          return <span className="text-muted-foreground">—</span>;
-        }
-
-        const line = (label: string, date: string | null, late: boolean) => (
-          <span
-            className={`tabular flex items-center gap-1 text-[12px] ${
-              late ? 'font-medium text-danger' : 'text-muted-foreground'
-            }`}
-          >
-            {late && <AlertTriangle className="h-3 w-3 shrink-0" />}
-            <span className="w-[42px] shrink-0">{label}</span>
-            {date ? formatDate(date) : '—'}
-          </span>
-        );
-
-        return (
-          <div className="space-y-0.5">
-            {line('TFA', row.tfaDueDate, !!row.overdue?.tfa)}
-            {line('Averb.', row.endorsementDueDate, !!row.overdue?.endorsement)}
-          </div>
-        );
-      },
+      key: 'tfa',
+      header: 'Prazo TFA',
+      render: (row) => <Deadline date={row.tfaDueDate} late={!!row.overdue?.tfa} />,
+    },
+    {
+      key: 'endorsementDue',
+      header: 'Prazo averb.',
+      render: (row) => <Deadline date={row.endorsementDueDate} late={!!row.overdue?.endorsement} />,
     },
   ];
+
+  const hasActions =
+    !!summary &&
+    (summary.pendingProvisionals > 0 ||
+      summary.overdueTfa > 0 ||
+      summary.provisionalsWithBalance > 0 ||
+      summary.finalsInFollowUp > 0);
 
   return (
     <Page
       title="Averbações"
       description="Provisórias abrem saldo; definitivas consomem esse saldo até zerá-lo."
-      actions={
-        (can('document:generate') || can('report:export')) && (
-          <Button size="sm" variant="outline" onClick={() => setSelecting(true)}>
-            <Printer className="h-4 w-4" />
-            Impressão e arquivo
-          </Button>
-        )
-      }
     >
-      {summary && (
-        <div className="mb-4 flex flex-wrap gap-2.5">
-          {summary.pendingProvisionals > 0 && (
-            <button
-              onClick={() => {
-                setType('PROVISIONAL');
-                setPosition('PENDING');
-              }}
-              className="rounded-md border border-border bg-surface px-3.5 py-2 text-left transition-colors hover:bg-surface-alt"
-            >
-              <span className="tabular block text-[18px] font-semibold text-foreground">
-                {summary.pendingProvisionals}
-              </span>
-              <span className="text-[12.5px] text-muted-foreground">provisórias pendentes</span>
-            </button>
-          )}
-          {summary.overdueTfa > 0 && (
-            <div className="rounded-md border border-danger/40 bg-danger/6 px-3.5 py-2">
-              <span className="tabular flex items-center gap-1.5 text-[18px] font-semibold text-danger">
-                <AlertTriangle className="h-4 w-4" />
-                {summary.overdueTfa}
-              </span>
-              <span className="text-[12.5px] text-muted-foreground">com prazo de TFA vencido</span>
-            </div>
-          )}
-          {summary.provisionalsWithBalance > 0 && (
-            <div className="rounded-md border border-border bg-surface px-3.5 py-2">
-              <span className="tabular flex items-center gap-1.5 text-[18px] font-semibold text-foreground">
-                <Wallet className="h-4 w-4 text-muted-foreground" />
-                {summary.provisionalsWithBalance}
-              </span>
-              <span className="text-[12.5px] text-muted-foreground">com saldo a averbar</span>
-            </div>
-          )}
+      {/* Indicadores: cada um aplica o filtro correspondente — não é um dashboard decorativo. */}
+      {summary && hasActions && (
+        <div className="mb-5">
+          <KpiGroup title="Pede ação">
+            {summary.pendingProvisionals > 0 && (
+              <Kpi
+                value={summary.pendingProvisionals}
+                label="provisórias pendentes"
+                tone="provisional"
+                onClick={() =>
+                  applyFilters({ ...EMPTY_ENDORSEMENT_FILTERS, type: 'PROVISIONAL', position: 'PENDING' })
+                }
+              />
+            )}
+            {summary.provisionalsWithBalance > 0 && (
+              <Kpi
+                value={summary.provisionalsWithBalance}
+                label="com saldo a averbar"
+                onClick={() => applyFilters({ ...EMPTY_ENDORSEMENT_FILTERS, withBalance: 'true' })}
+              />
+            )}
+            {summary.finalsInFollowUp > 0 && (
+              <Kpi
+                value={summary.finalsInFollowUp}
+                label="definitivas em follow-up"
+                tone="final"
+                onClick={() =>
+                  applyFilters({ ...EMPTY_ENDORSEMENT_FILTERS, type: 'FINAL', position: 'FOLLOW_UP' })
+                }
+              />
+            )}
+            {summary.overdueTfa > 0 && (
+              <Kpi value={summary.overdueTfa} label="com prazo de TFA vencido" tone="danger" />
+            )}
+          </KpiGroup>
         </div>
       )}
 
-      <div className="mb-4 flex flex-wrap items-center gap-2.5">
-        <div className="relative min-w-[260px] flex-1 sm:max-w-sm">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar por averbação, BL, container ou cliente"
-            className="pl-9"
-          />
-        </div>
-
-        <div className="flex items-center gap-1 rounded-md border border-border bg-surface p-0.5">
-          {[
-            { value: '', label: 'Todas' },
-            { value: 'PROVISIONAL', label: 'Provisórias' },
-            { value: 'FINAL', label: 'Definitivas' },
-            { value: 'EXTENDED', label: 'Em prorrogação' },
-          ].map((option) => (
-            <button
-              key={option.value}
-              onClick={() => setType(option.value)}
-              className={`rounded px-3 py-1.5 text-[13px] font-medium transition-colors ${
-                type === option.value
-                  ? 'bg-navy/8 text-navy'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex items-center gap-1 rounded-md border border-border bg-surface p-0.5">
-          {[
-            { value: '', label: 'Qualquer posição' },
-            { value: 'PENDING', label: 'Pendentes' },
-            { value: 'FOLLOW_UP', label: 'Follow-up' },
-            { value: 'SETTLED', label: 'Baixadas' },
-          ].map((option) => (
-            <button
-              key={option.value}
-              onClick={() => setPosition(option.value)}
-              className={`rounded px-3 py-1.5 text-[13px] font-medium transition-colors ${
-                position === option.value
-                  ? 'bg-navy/8 text-navy'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      <ListToolbar
+        left={
+          <>
+            <EndorsementFiltersPopover value={filters} onApply={applyFilters}>
+              <FilterTrigger count={chips.length} />
+            </EndorsementFiltersPopover>
+            <QuickFilterPills items={quickFilters} onToggle={(q) => applyFilters(toggleQuickFilter(filters, q))} />
+            <FilterChips
+              chips={visibleChips}
+              onRemove={(chip) => applyFilters(removeChip(filters, chip))}
+              onClearAll={() => applyFilters(EMPTY_ENDORSEMENT_FILTERS)}
+              showClearAll={chips.length > 1}
+            />
+          </>
+        }
+        right={
+          <>
+            <SearchPill
+              value={search}
+              onChange={setSearch}
+              placeholder="Buscar por averbação, processo, BL, navio ou cliente"
+            />
+            {(can('document:generate') || can('report:export')) && (
+              <button
+                type="button"
+                onClick={() => setSelecting(true)}
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-[13px] font-medium text-foreground transition-colors hover:border-border-strong hover:bg-surface-alt"
+              >
+                <Printer className="h-4 w-4 text-muted-foreground" />
+                Impressão e arquivo
+              </button>
+            )}
+          </>
+        }
+      />
 
       <div className="overflow-hidden rounded-lg border border-border bg-surface shadow-card">
         {isLoading ? (
@@ -344,7 +489,7 @@ export default function EndorsementList() {
           <EmptyState
             title="Nenhuma averbação encontrada"
             description={
-              search || type || position
+              search || hasFilters
                 ? 'Ajuste a busca ou os filtros.'
                 : 'As averbações são emitidas a partir de cotações aprovadas.'
             }
@@ -355,24 +500,27 @@ export default function EndorsementList() {
             rows={items}
             rowKey={(r) => r.id}
             rowAccent={(r) =>
-              r.type === 'PROVISIONAL'
-                ? 'hsl(var(--status-provisional))'
-                : 'hsl(var(--status-final))'
+              r.type === 'PROVISIONAL' ? 'hsl(var(--status-provisional))' : 'hsl(var(--status-final))'
             }
+            dense
             onRowClick={(r) => setSelectedId(r.id)}
           />
         )}
       </div>
 
       {data && items.length > 0 && (
-        <p className="mt-3 text-[13px] text-muted-foreground">
-          {data.total} {data.total === 1 ? 'averbação' : 'averbações'}
-        </p>
+        <Pagination
+          page={page}
+          pages={data.pages}
+          total={data.total}
+          perPage={perPage}
+          onPageChange={setPage}
+          onPerPageChange={setPerPage}
+          noun={['averbação', 'averbações']}
+        />
       )}
 
-      {selectedId && (
-        <EndorsementDrawer id={selectedId} onClose={() => setSelectedId(null)} />
-      )}
+      {selectedId && <EndorsementDrawer id={selectedId} onClose={() => setSelectedId(null)} />}
       {selecting && <EndorsementSelectionDialog onClose={() => setSelecting(false)} />}
     </Page>
   );

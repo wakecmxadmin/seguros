@@ -4,7 +4,7 @@ import {
 } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
-  IsBoolean, IsDateString, IsEnum, IsInt, IsNumber, IsOptional, IsString, IsUUID, Min, MinLength,
+  IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Min, MinLength,
 } from 'class-validator';
 import { EmptyToUndefined } from '../../common/transforms';
 
@@ -209,9 +209,19 @@ export class ListQuotesDto {
   @IsOptional() @IsUUID() insurerId?: string;
   @IsOptional() @IsDateString() from?: string;
   @IsOptional() @IsDateString() to?: string;
+  @IsOptional() @IsEnum(Modal) modal?: Modal;
+  /** Período da previsão de embarque (`departureForecast`). */
+  @IsOptional() @IsDateString() shipFrom?: string;
+  @IsOptional() @IsDateString() shipTo?: string;
 
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) perPage?: number;
+}
+
+/** Exportação da lista: os mesmos filtros da listagem + o formato do arquivo. */
+export class ExportQuotesDto extends ListQuotesDto {
+  @IsIn(['xlsx', 'csv', 'json'], { message: 'Formato inválido.' })
+  format: 'xlsx' | 'csv' | 'json';
 }
 
 export class DecideQuoteDto {

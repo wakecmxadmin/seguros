@@ -1,12 +1,34 @@
-import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Banknote, FileText, LayoutList, Table2 } from 'lucide-react';
 import { Page } from '@/components/ui/page';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
 import { Field } from '@/components/ui/field';
+import { DataTable, type Column } from '@/components/ui/table';
+import { Pagination } from '@/components/ui/pagination';
+import { Kpi, KpiGroup } from '@/components/ui/kpi';
+import { FiltersPopover } from '@/components/ui/filters-popover';
+import { DateRangePicker, rangeLabel } from '@/components/ui/date-range-picker';
+import {
+  ChoicePills,
+  chipsNotInQuick,
+  FilterChips,
+  FilterTrigger,
+  ListToolbar,
+  QuickFilterPills,
+  removeChip,
+  SearchPill,
+  SegmentedPills,
+  SelectionBar,
+  toggleQuickFilter,
+  type FilterChip,
+  type QuickFilter,
+} from '@/components/ui/list-toolbar';
+import { QuoteKind } from '@/lib/enums';
+import { useSessionState } from '@/lib/use-session-state';
+import { KindBadge } from '../quotes/QuoteList';
 import { EmptyState, Loading, LoadError } from '@/components/ui/states';
 import {
   Dialog,
@@ -18,7 +40,6 @@ import {
 import { api, errorMessage } from '@/lib/api';
 import { formatDate, formatMoney } from '@/lib/format';
 import { useAuth } from '@/stores/auth';
-import { cn } from '@/lib/utils';
 
 interface Commission {
   id: string;
@@ -33,9 +54,15 @@ interface Commission {
   currency: { code: string } | null;
   company: { id: string; legalName: string; tradeName: string | null } | null;
   employee: { id: string; name: string } | null;
+  /** Número do processo no SIGRA da cotação de origem, quando houver. */
+  sigraId: number | null;
   endorsement: {
     number: string;
-    quote: { number: number; client: { legalName: string; tradeName: string | null } };
+    quote: {
+      number: number;
+      kind: 'IMPORT' | 'EXPORT';
+      client: { legalName: string; tradeName: string | null };
+    };
   };
 }
 
@@ -53,11 +80,54 @@ interface StatementRow {
 const BENEFICIARY = { PARTNER: 'Parceiro', BROKER: 'Corretora', SALESPERSON: 'Vendedor' };
 
 const STATUS = {
-  PENDING: { label: 'Em aberto', variant: 'warning' as const },
-  INVOICE_REQUESTED: { label: 'NF solicitada', variant: 'info' as const },
-  PAID: { label: 'Paga', variant: 'success' as const },
-  CANCELED: { label: 'Cancelada', variant: 'neutral' as const },
+  PENDING: { label: 'Em aberto', text: 'text-warning' },
+  INVOICE_REQUESTED: { label: 'NF solicitada', text: 'text-navy' },
+  PAID: { label: 'Paga', text: 'text-success' },
+  CANCELED: { label: 'Cancelada', text: 'text-muted-foreground' },
 };
+
+const STATUS_OPTIONS = { PENDING: 'Em aberto', INVOICE_REQUESTED: 'NF solicitada', PAID: 'Pagas', CANCELED: 'Canceladas' };
+
+interface CommissionFilters {
+  status: string;
+  beneficiary: string;
+  kind: string;
+  /** Período do lançamento. */
+  from: string;
+  to: string;
+  paymentFrom: string;
+  paymentTo: string;
+}
+
+const EMPTY_FILTERS: CommissionFilters = {
+  status: '',
+  beneficiary: '',
+  kind: '',
+  from: '',
+  to: '',
+  paymentFrom: '',
+  paymentTo: '',
+};
+
+function filterChips(f: CommissionFilters) {
+  const chips: FilterChip<CommissionFilters>[] = [];
+  if (f.status) chips.push({ label: STATUS_OPTIONS[f.status as keyof typeof STATUS_OPTIONS], clear: ['status'] });
+  if (f.beneficiary)
+    chips.push({ label: BENEFICIARY[f.beneficiary as keyof typeof BENEFICIARY], clear: ['beneficiary'] });
+  if (f.kind) chips.push({ label: QuoteKind[f.kind as keyof typeof QuoteKind], clear: ['kind'] });
+  if (f.from || f.to) chips.push({ label: `Lançada ${rangeLabel({ from: f.from, to: f.to })}`, clear: ['from', 'to'] });
+  if (f.paymentFrom || f.paymentTo)
+    chips.push({
+      label: `Paga ${rangeLabel({ from: f.paymentFrom, to: f.paymentTo })}`,
+      clear: ['paymentFrom', 'paymentTo'],
+    });
+  return chips;
+}
+
+const toParams = (f: CommissionFilters) =>
+  Object.fromEntries(Object.entries(f).filter(([, v]) => v)) as Record<string, string>;
+
+const muted = <span className="text-muted-foreground">—</span>;
 
 /** Nome do favorecido, seja empresa, funcionário ou a própria corretora. */
 function beneficiaryName(commission: Commission) {
@@ -70,34 +140,55 @@ function beneficiaryName(commission: Commission) {
 }
 
 export default function Commissions() {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const queryClient = useQueryClient();
-  const [view, setView] = useState<'list' | 'statement'>('list');
-  const [status, setStatus] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [paying, setPaying] = useState(false);
 
+  // Visão, busca, filtros e paginação ficam salvos na sessão, por usuário.
+  const [state, setState] = useSessionState(`commissions-list:${user?.id ?? 'anon'}`, {
+    view: 'list' as 'list' | 'statement',
+    search: '',
+    filters: EMPTY_FILTERS,
+    page: 1,
+    perPage: 50 as number,
+  });
+  const { view, search, filters, page, perPage } = state;
+  const setView = (value: 'list' | 'statement') => setState((s) => ({ ...s, view: value }));
+  const setSearch = (value: string) => setState((s) => ({ ...s, search: value, page: 1 }));
+  const setPage = (value: number) => setState((s) => ({ ...s, page: value }));
+  const setPerPage = (value: number) => setState((s) => ({ ...s, perPage: value, page: 1 }));
+  const applyFilters = (next: CommissionFilters) => setState((s) => ({ ...s, filters: next, page: 1 }));
+
+  // Mudou a lista: a seleção antiga deixa de fazer sentido.
+  useEffect(() => setSelected(new Set()), [view, search, filters, page, perPage]);
+
+  const params = { ...(search ? { search } : {}), ...toParams(filters) };
+
   const listQuery = useQuery({
-    queryKey: ['commissions', status],
+    queryKey: ['commissions', search, filters, page, perPage],
     queryFn: async () => {
-      const { data } = await api.get('/commissions', {
-        params: { ...(status ? { status } : {}), perPage: 100 },
-      });
+      const { data } = await api.get('/commissions', { params: { ...params, page, perPage } });
       return data as {
         items: Commission[];
         total: number;
+        pages: number;
         totals: { amount: number; amountBrl: number };
       };
     },
     enabled: view === 'list',
+    placeholderData: keepPreviousData,
   });
 
+  useEffect(() => {
+    const data = listQuery.data;
+    if (data && data.pages > 0 && page > data.pages) setPage(data.pages);
+  }, [listQuery.data, page]);
+
   const statementQuery = useQuery({
-    queryKey: ['commission-statement', status],
+    queryKey: ['commission-statement', search, filters],
     queryFn: async () => {
-      const { data } = await api.get('/commissions/statement', {
-        params: status ? { status } : undefined,
-      });
+      const { data } = await api.get('/commissions/statement', { params });
       return data as {
         rows: StatementRow[];
         totals: { count: number; amount: number; amountBrl: number; pending: number; paid: number };
@@ -106,10 +197,26 @@ export default function Commissions() {
     enabled: view === 'statement',
   });
 
+  // Contadores por status vêm do resumo financeiro, que exige acesso ao numerário.
+  const { data: summary } = useQuery({
+    queryKey: ['finance-summary'],
+    queryFn: async () => {
+      const { data } = await api.get('/finance/summary');
+      return data as { commissionsByStatus: Record<string, number> };
+    },
+    enabled: can('cash_request:create'),
+  });
+
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ['commissions'] });
+    queryClient.invalidateQueries({ queryKey: ['commission-statement'] });
+    queryClient.invalidateQueries({ queryKey: ['finance-summary'] });
+  };
+
   const requestInvoice = useMutation({
     mutationFn: (ids: string[]) => api.post('/commissions/request-invoice', { ids }),
     onSuccess: ({ data }) => {
-      queryClient.invalidateQueries({ queryKey: ['commissions'] });
+      invalidate();
       setSelected(new Set());
       toast.success(`Nota fiscal solicitada para ${data.count} comissão(ões).`);
     },
@@ -117,212 +224,343 @@ export default function Commissions() {
   });
 
   const items = listQuery.data?.items ?? [];
-  const selectable = items.filter((i) => i.status === 'PENDING' || i.status === 'INVOICE_REQUESTED');
-  const allSelected = selectable.length > 0 && selectable.every((i) => selected.has(i.id));
+  const chips = filterChips(filters);
+  const byStatus = summary?.commissionsByStatus;
 
-  function toggle(id: string) {
-    setSelected((current) => {
-      const next = new Set(current);
-      next.has(id) ? next.delete(id) : next.add(id);
-      return next;
-    });
-  }
+  const quickFilters: QuickFilter<CommissionFilters>[] = (
+    [
+      ['PENDING', 'Em aberto', 'bg-warning'],
+      ['INVOICE_REQUESTED', 'NF solicitada', 'bg-navy'],
+      ['PAID', 'Pagas', 'bg-success'],
+    ] as const
+  ).map(([status, label, dot]) => ({
+    label,
+    fields: ['status'],
+    active: filters.status === status,
+    set: { status },
+    count: byStatus ? (byStatus[status] ?? 0) : undefined,
+    dot,
+  }));
+  const visibleChips = chipsNotInQuick(chips, quickFilters);
+
+  const columns: Column<Commission>[] = [
+    {
+      key: 'beneficiary',
+      header: 'Favorecido',
+      render: (row) => (
+        <span className="block max-w-[220px] truncate font-medium" title={beneficiaryName(row)}>
+          {beneficiaryName(row)}
+        </span>
+      ),
+    },
+    {
+      key: 'process',
+      header: 'Processo',
+      render: (row) =>
+        row.sigraId ? (
+          <span className="tabular">{row.sigraId}</span>
+        ) : (
+          <span className="tabular text-muted-foreground" title="Sem processo SIGRA vinculado">
+            Cot. {row.endorsement.quote.number}
+          </span>
+        ),
+    },
+    {
+      key: 'beneficiaryType',
+      header: 'Tipo',
+      render: (row) => <span className="text-muted-foreground">{BENEFICIARY[row.beneficiary]}</span>,
+    },
+    {
+      key: 'endorsement',
+      header: 'Averbação',
+      render: (row) => <span className="tabular">{row.endorsement.number}</span>,
+    },
+    {
+      key: 'client',
+      header: 'Cliente',
+      render: (row) => {
+        const client = row.endorsement.quote.client.tradeName || row.endorsement.quote.client.legalName;
+        return (
+          <span className="block max-w-[200px] truncate" title={client}>
+            {client}
+          </span>
+        );
+      },
+    },
+    {
+      key: 'kind',
+      header: 'Operação',
+      render: (row) => <KindBadge kind={row.endorsement.quote.kind} />,
+    },
+    {
+      key: 'base',
+      header: 'Base',
+      numeric: true,
+      render: (row) => <span className="text-muted-foreground">{formatMoney(row.premiumBase)}</span>,
+    },
+    {
+      key: 'percent',
+      header: '%',
+      numeric: true,
+      render: (row) => <span className="text-muted-foreground">{Number(row.percent).toFixed(2)}</span>,
+    },
+    {
+      key: 'amount',
+      header: 'Comissão',
+      numeric: true,
+      render: (row) => (
+        <span className="font-medium">
+          {formatMoney(row.amount)}
+          <span className="ml-1 text-[12px] font-normal text-muted-foreground">{row.currency?.code}</span>
+        </span>
+      ),
+    },
+    {
+      key: 'amountBrl',
+      header: 'Comissão R$',
+      numeric: true,
+      render: (row) => formatMoney(row.amountBrl),
+    },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (row) => <span className={STATUS[row.status].text}>{STATUS[row.status].label}</span>,
+    },
+    {
+      key: 'invoice',
+      header: 'NF',
+      render: (row) => (row.invoiceNumber ? <span className="tabular">{row.invoiceNumber}</span> : muted),
+    },
+    {
+      key: 'paymentDate',
+      header: 'Pagamento',
+      render: (row) =>
+        row.paymentDate ? (
+          <span className="tabular text-muted-foreground">{formatDate(row.paymentDate)}</span>
+        ) : (
+          muted
+        ),
+    },
+  ];
+
+  const statementColumns: Column<StatementRow>[] = [
+    { key: 'name', header: 'Favorecido', render: (row) => <span className="font-medium">{row.name}</span> },
+    {
+      key: 'beneficiary',
+      header: 'Tipo',
+      render: (row) => (
+        <span className="text-muted-foreground">{BENEFICIARY[row.beneficiary as keyof typeof BENEFICIARY]}</span>
+      ),
+    },
+    {
+      key: 'count',
+      header: 'Lançamentos',
+      numeric: true,
+      render: (row) => <span className="text-muted-foreground">{row.count}</span>,
+    },
+    { key: 'amount', header: 'Total', numeric: true, render: (row) => <span className="font-medium">{formatMoney(row.amount)}</span> },
+    { key: 'amountBrl', header: 'Total R$', numeric: true, render: (row) => formatMoney(row.amountBrl) },
+    { key: 'paid', header: 'Pago', numeric: true, render: (row) => <span className="text-success">{formatMoney(row.paid)}</span> },
+    {
+      key: 'pending',
+      header: 'Em aberto',
+      numeric: true,
+      render: (row) => <span className="text-warning">{formatMoney(row.pending)}</span>,
+    },
+  ];
+
+  const pendingCount = byStatus?.PENDING ?? 0;
+  const invoiceCount = byStatus?.INVOICE_REQUESTED ?? 0;
+  const canPay = can('commission:pay');
 
   return (
     <Page
       title="Comissões"
       description="Rateio do prêmio entre parceiro, corretora e vendedor — a “intermediação de negócios” do sistema antigo."
-      actions={
-        <div className="flex items-center gap-1 rounded-md border border-border bg-surface p-0.5">
-          {[
-            { value: 'list' as const, label: 'Lançamentos', icon: LayoutList },
-            { value: 'statement' as const, label: 'Extrato', icon: Table2 },
-          ].map((option) => (
-            <button
-              key={option.value}
-              onClick={() => setView(option.value)}
-              className={cn(
-                'flex items-center gap-1.5 rounded px-3 py-1.5 text-[13px] font-medium transition-colors',
-                view === option.value
-                  ? 'bg-navy/8 text-navy'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <option.icon className="h-3.5 w-3.5" />
-              {option.label}
-            </button>
-          ))}
-        </div>
-      }
     >
-      <div className="mb-4 flex flex-wrap items-center gap-2.5">
-        <div className="flex items-center gap-1 rounded-md border border-border bg-surface p-0.5">
-          {[
-            { value: '', label: 'Todas' },
-            { value: 'PENDING', label: 'Em aberto' },
-            { value: 'INVOICE_REQUESTED', label: 'NF solicitada' },
-            { value: 'PAID', label: 'Pagas' },
-          ].map((option) => (
-            <button
-              key={option.value}
-              onClick={() => setStatus(option.value)}
-              className={`rounded px-3 py-1.5 text-[13px] font-medium transition-colors ${
-                status === option.value
-                  ? 'bg-navy/8 text-navy'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {option.label}
-            </button>
-          ))}
+      {/* Indicadores: cada um aplica o filtro correspondente — não é um dashboard decorativo. */}
+      {(pendingCount > 0 || invoiceCount > 0) && (
+        <div className="mb-5">
+          <KpiGroup title="Pede ação">
+            {pendingCount > 0 && (
+              <Kpi
+                value={pendingCount}
+                label="em aberto"
+                tone="warning"
+                onClick={() => applyFilters({ ...EMPTY_FILTERS, status: 'PENDING' })}
+              />
+            )}
+            {invoiceCount > 0 && (
+              <Kpi
+                value={invoiceCount}
+                label="aguardando NF"
+                onClick={() => applyFilters({ ...EMPTY_FILTERS, status: 'INVOICE_REQUESTED' })}
+              />
+            )}
+          </KpiGroup>
         </div>
+      )}
 
-        {view === 'list' && selected.size > 0 && can('commission:pay') && (
+      <ListToolbar
+        left={
           <>
-            <Button
-              size="sm"
-              variant="outline"
-              loading={requestInvoice.isPending}
-              onClick={() => requestInvoice.mutate([...selected])}
+            <FiltersPopover
+              value={filters}
+              empty={EMPTY_FILTERS}
+              onApply={applyFilters}
+              trigger={<FilterTrigger count={chips.length} />}
             >
-              <FileText className="h-4 w-4" />
-              Solicitar NF ({selected.size})
-            </Button>
-            <Button size="sm" onClick={() => setPaying(true)}>
-              <Banknote className="h-4 w-4" />
-              Pagar ({selected.size})
-            </Button>
+              {(draft, setDraft) => (
+                <>
+                  <Field label="Status">
+                    <ChoicePills
+                      value={draft.status}
+                      onChange={(v) => setDraft((d) => ({ ...d, status: v }))}
+                      options={STATUS_OPTIONS}
+                      allLabel="Todas"
+                    />
+                  </Field>
+                  <Field label="Favorecido">
+                    <ChoicePills
+                      value={draft.beneficiary}
+                      onChange={(v) => setDraft((d) => ({ ...d, beneficiary: v }))}
+                      options={BENEFICIARY}
+                    />
+                  </Field>
+                  <Field label="Operação">
+                    <ChoicePills
+                      value={draft.kind}
+                      onChange={(v) => setDraft((d) => ({ ...d, kind: v }))}
+                      options={QuoteKind}
+                    />
+                  </Field>
+                  <Field label="Lançamento">
+                    <DateRangePicker
+                      aria-label="Período do lançamento"
+                      value={{ from: draft.from, to: draft.to }}
+                      onChange={({ from, to }) => setDraft((d) => ({ ...d, from, to }))}
+                    />
+                  </Field>
+                  <Field label="Pagamento">
+                    <DateRangePicker
+                      aria-label="Período do pagamento"
+                      value={{ from: draft.paymentFrom, to: draft.paymentTo }}
+                      onChange={({ from, to }) => setDraft((d) => ({ ...d, paymentFrom: from, paymentTo: to }))}
+                    />
+                  </Field>
+                </>
+              )}
+            </FiltersPopover>
+            <QuickFilterPills items={quickFilters} onToggle={(q) => applyFilters(toggleQuickFilter(filters, q))} />
+            <FilterChips
+              chips={visibleChips}
+              onRemove={(chip) => applyFilters(removeChip(filters, chip))}
+              onClearAll={() => applyFilters(EMPTY_FILTERS)}
+              showClearAll={chips.length > 1}
+            />
           </>
-        )}
-      </div>
+        }
+        right={
+          <>
+            <SearchPill
+              value={search}
+              onChange={setSearch}
+              placeholder="Buscar por favorecido, averbação, processo ou NF"
+            />
+            <SegmentedPills
+              value={view}
+              onChange={setView}
+              options={[
+                { value: 'list', label: 'Lançamentos', icon: LayoutList },
+                { value: 'statement', label: 'Extrato', icon: Table2 },
+              ]}
+            />
+          </>
+        }
+      />
 
       {view === 'list' ? (
-        <div className="overflow-hidden rounded-lg border border-border bg-surface shadow-card">
-          {listQuery.isLoading ? (
-            <Loading />
-          ) : listQuery.isError ? (
-            <LoadError message={errorMessage(listQuery.error)} />
-          ) : items.length === 0 ? (
-            <EmptyState
-              title="Nenhuma comissão"
-              description="As comissões são geradas automaticamente quando uma definitiva é emitida."
-            />
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left">
-                <thead>
-                  <tr className="border-b border-border bg-surface-alt/60">
-                    <th className="w-10 px-3 py-2.5">
-                      {selectable.length > 0 && (
-                        <input
-                          type="checkbox"
-                          checked={allSelected}
-                          aria-label="Selecionar todas"
-                          onChange={() =>
-                            setSelected(
-                              allSelected ? new Set() : new Set(selectable.map((i) => i.id)),
-                            )
-                          }
-                          className="h-4 w-4 rounded border-border-strong text-teal focus:ring-2 focus:ring-ring/40"
-                        />
-                      )}
-                    </th>
-                    {['Favorecido', 'Averbação', 'Base', '%', 'Comissão', 'Status'].map((head) => (
-                      <th
-                        key={head}
-                        className={`px-3 py-2.5 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground ${
-                          ['Base', '%', 'Comissão'].includes(head) ? 'text-right' : ''
-                        }`}
-                      >
-                        {head}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((row) => (
-                    <tr
-                      key={row.id}
-                      className="border-b border-border transition-colors last:border-0 hover:bg-surface-alt/50"
-                    >
-                      <td className="px-3 py-2.5">
-                        {(row.status === 'PENDING' || row.status === 'INVOICE_REQUESTED') && (
-                          <input
-                            type="checkbox"
-                            checked={selected.has(row.id)}
-                            onChange={() => toggle(row.id)}
-                            aria-label={`Selecionar comissão de ${beneficiaryName(row)}`}
-                            className="h-4 w-4 rounded border-border-strong text-teal focus:ring-2 focus:ring-ring/40"
-                          />
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <span className="block text-[13.5px] font-medium text-foreground">
-                          {beneficiaryName(row)}
-                        </span>
-                        <span className="block text-[12px] text-muted-foreground">
-                          {BENEFICIARY[row.beneficiary]}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <span className="tabular block text-[13.5px] text-foreground">
-                          {row.endorsement.number}
-                        </span>
-                        <span className="block text-[12px] text-muted-foreground">
-                          {row.endorsement.quote.client.tradeName ||
-                            row.endorsement.quote.client.legalName}
-                        </span>
-                      </td>
-                      <td className="tabular px-3 py-2.5 text-right text-[13.5px] text-muted-foreground">
-                        {formatMoney(row.premiumBase)}
-                      </td>
-                      <td className="tabular px-3 py-2.5 text-right text-[13.5px] text-muted-foreground">
-                        {Number(row.percent).toFixed(2)}
-                      </td>
-                      <td className="tabular px-3 py-2.5 text-right text-[13.5px] font-medium text-foreground">
-                        {formatMoney(row.amount)} {row.currency?.code}
-                        <span className="block text-[12px] font-normal text-muted-foreground">
-                          R$ {formatMoney(row.amountBrl)}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <Badge variant={STATUS[row.status].variant} dot>
-                          {STATUS[row.status].label}
-                        </Badge>
-                        {row.invoiceNumber && (
-                          <span className="mt-0.5 block text-[12px] text-muted-foreground">
-                            {row.invoiceNumber}
-                          </span>
-                        )}
-                        {row.paymentDate && (
-                          <span className="tabular mt-0.5 block text-[12px] text-muted-foreground">
-                            {formatDate(row.paymentDate)}
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-                {listQuery.data && (
-                  <tfoot>
-                    <tr className="border-t border-border bg-surface-alt/60">
-                      <td colSpan={5} className="px-3 py-2.5 text-[13px] font-semibold text-foreground">
-                        Total
-                      </td>
-                      <td className="tabular px-3 py-2.5 text-right text-[13.5px] font-semibold text-foreground">
-                        {formatMoney(listQuery.data.totals.amount)}
-                        <span className="block text-[12px] font-normal text-muted-foreground">
-                          R$ {formatMoney(listQuery.data.totals.amountBrl)}
-                        </span>
-                      </td>
-                      <td />
-                    </tr>
-                  </tfoot>
-                )}
-              </table>
-            </div>
+        <>
+          {canPay && (
+            <SelectionBar
+              count={selected.size}
+              noun={['comissão', 'comissões']}
+              feminine
+              onClear={() => setSelected(new Set())}
+            >
+              <Button
+                size="sm"
+                variant="outline"
+                className="rounded-full"
+                loading={requestInvoice.isPending}
+                onClick={() => requestInvoice.mutate([...selected])}
+              >
+                <FileText className="h-4 w-4" />
+                Solicitar NF
+              </Button>
+              <Button size="sm" className="rounded-full" onClick={() => setPaying(true)}>
+                <Banknote className="h-4 w-4" />
+                Pagar
+              </Button>
+            </SelectionBar>
           )}
-        </div>
+
+          <div className="overflow-hidden rounded-lg border border-border bg-surface shadow-card">
+            {listQuery.isLoading ? (
+              <Loading />
+            ) : listQuery.isError ? (
+              <LoadError message={errorMessage(listQuery.error)} />
+            ) : items.length === 0 ? (
+              <EmptyState
+                title="Nenhuma comissão"
+                description={
+                  search || chips.length
+                    ? 'Ajuste a busca ou os filtros.'
+                    : 'As comissões são geradas automaticamente quando uma definitiva é emitida.'
+                }
+              />
+            ) : (
+              <DataTable
+                columns={columns}
+                rows={items}
+                rowKey={(r) => r.id}
+                dense
+                selection={
+                  canPay
+                    ? {
+                        selected,
+                        onChange: setSelected,
+                        canSelect: (r) => r.status === 'PENDING' || r.status === 'INVOICE_REQUESTED',
+                      }
+                    : undefined
+                }
+                summary={
+                  listQuery.data
+                    ? {
+                        label: 'Total do filtro',
+                        cells: {
+                          amount: formatMoney(listQuery.data.totals.amount),
+                          amountBrl: formatMoney(listQuery.data.totals.amountBrl),
+                        },
+                      }
+                    : undefined
+                }
+              />
+            )}
+          </div>
+
+          {listQuery.data && items.length > 0 && (
+            <Pagination
+              page={page}
+              pages={listQuery.data.pages}
+              total={listQuery.data.total}
+              perPage={perPage}
+              onPageChange={setPage}
+              onPerPageChange={setPerPage}
+              noun={['comissão', 'comissões']}
+            />
+          )}
+        </>
       ) : (
         <div className="overflow-hidden rounded-lg border border-border bg-surface shadow-card">
           {statementQuery.isLoading ? (
@@ -330,78 +568,27 @@ export default function Commissions() {
           ) : statementQuery.isError ? (
             <LoadError message={errorMessage(statementQuery.error)} />
           ) : (statementQuery.data?.rows.length ?? 0) === 0 ? (
-            <EmptyState title="Sem comissões no período" />
+            <EmptyState
+              title="Sem comissões"
+              description={search || chips.length ? 'Ajuste a busca ou os filtros.' : undefined}
+            />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left">
-                <thead>
-                  <tr className="border-b border-border bg-surface-alt/60">
-                    {['Favorecido', 'Tipo', 'Lançamentos', 'Total', 'Pago', 'Em aberto'].map(
-                      (head) => (
-                        <th
-                          key={head}
-                          className={`px-4 py-2.5 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground ${
-                            ['Lançamentos', 'Total', 'Pago', 'Em aberto'].includes(head)
-                              ? 'text-right'
-                              : ''
-                          }`}
-                        >
-                          {head}
-                        </th>
-                      ),
-                    )}
-                  </tr>
-                </thead>
-                <tbody>
-                  {statementQuery.data?.rows.map((row) => (
-                    <tr key={row.key} className="border-b border-border last:border-0">
-                      <td className="px-4 py-3 text-[14px] font-medium text-foreground">
-                        {row.name}
-                      </td>
-                      <td className="px-4 py-3 text-[13px] text-muted-foreground">
-                        {BENEFICIARY[row.beneficiary as keyof typeof BENEFICIARY]}
-                      </td>
-                      <td className="tabular px-4 py-3 text-right text-[13.5px] text-muted-foreground">
-                        {row.count}
-                      </td>
-                      <td className="tabular px-4 py-3 text-right text-[13.5px] font-medium text-foreground">
-                        {formatMoney(row.amount)}
-                        <span className="block text-[12px] font-normal text-muted-foreground">
-                          R$ {formatMoney(row.amountBrl)}
-                        </span>
-                      </td>
-                      <td className="tabular px-4 py-3 text-right text-[13.5px] text-success">
-                        {formatMoney(row.paid)}
-                      </td>
-                      <td className="tabular px-4 py-3 text-right text-[13.5px] text-warning">
-                        {formatMoney(row.pending)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-                {statementQuery.data && (
-                  <tfoot>
-                    <tr className="border-t border-border bg-surface-alt/60 font-semibold">
-                      <td colSpan={2} className="px-4 py-3 text-[13.5px] text-foreground">
-                        Total
-                      </td>
-                      <td className="tabular px-4 py-3 text-right text-[13.5px] text-foreground">
-                        {statementQuery.data.totals.count}
-                      </td>
-                      <td className="tabular px-4 py-3 text-right text-[13.5px] text-foreground">
-                        {formatMoney(statementQuery.data.totals.amount)}
-                      </td>
-                      <td className="tabular px-4 py-3 text-right text-[13.5px] text-success">
-                        {formatMoney(statementQuery.data.totals.paid)}
-                      </td>
-                      <td className="tabular px-4 py-3 text-right text-[13.5px] text-warning">
-                        {formatMoney(statementQuery.data.totals.pending)}
-                      </td>
-                    </tr>
-                  </tfoot>
-                )}
-              </table>
-            </div>
+            <DataTable
+              columns={statementColumns}
+              rows={statementQuery.data!.rows}
+              rowKey={(r) => r.key}
+              dense
+              summary={{
+                label: 'Total',
+                cells: {
+                  count: statementQuery.data!.totals.count,
+                  amount: formatMoney(statementQuery.data!.totals.amount),
+                  amountBrl: formatMoney(statementQuery.data!.totals.amountBrl),
+                  paid: <span className="text-success">{formatMoney(statementQuery.data!.totals.paid)}</span>,
+                  pending: <span className="text-warning">{formatMoney(statementQuery.data!.totals.pending)}</span>,
+                },
+              }}
+            />
           )}
         </div>
       )}
@@ -411,8 +598,7 @@ export default function Commissions() {
           ids={[...selected]}
           onClose={() => setPaying(false)}
           onPaid={() => {
-            queryClient.invalidateQueries({ queryKey: ['commissions'] });
-            queryClient.invalidateQueries({ queryKey: ['commission-statement'] });
+            invalidate();
             setSelected(new Set());
           }}
         />

@@ -25,6 +25,8 @@ async function bootstrap() {
   app.enableCors({
     origin: config.get('APP_URL', 'http://localhost:5173'),
     credentials: true,
+    // Nome do arquivo e total de linhas das exportações, lidos pelo front.
+    exposedHeaders: ['Content-Disposition', 'X-Total-Count'],
   });
 
   const port = config.get<number>('PORT', 3000);

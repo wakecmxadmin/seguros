@@ -14,6 +14,8 @@ const badgeVariants = cva(
         warning: 'bg-warning/15 text-warning',
         danger: 'bg-danger/12 text-danger',
         info: 'bg-navy/10 text-navy',
+        import: 'bg-kind-import/12 text-kind-import',
+        export: 'bg-kind-export/12 text-kind-export',
       },
     },
     defaultVariants: { variant: 'neutral' },

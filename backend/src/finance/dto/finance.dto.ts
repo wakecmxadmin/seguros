@@ -1,4 +1,4 @@
-import { CashRequestStatus, CommissionBeneficiary, CommissionStatus } from '@prisma/client';
+import { CashRequestStatus, CommissionBeneficiary, CommissionStatus, QuoteKind } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   ArrayNotEmpty, IsArray, IsDateString, IsEnum, IsInt, IsNumber, IsOptional,
@@ -44,8 +44,13 @@ export class SettleCashRequestDto {
 export class ListCashRequestsDto {
   @IsOptional() @IsString() search?: string;
   @IsOptional() @IsEnum(CashRequestStatus) status?: CashRequestStatus;
+  @IsOptional() @IsEnum(QuoteKind) kind?: QuoteKind;
+  /** Período da solicitação (`createdAt`). */
   @IsOptional() @IsDateString() from?: string;
   @IsOptional() @IsDateString() to?: string;
+  /** Período do pagamento (`paymentDate`). */
+  @IsOptional() @IsDateString() paymentFrom?: string;
+  @IsOptional() @IsDateString() paymentTo?: string;
 
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) perPage?: number;
@@ -54,11 +59,17 @@ export class ListCashRequestsDto {
 // --- Comissões -------------------------------------------------------------
 
 export class ListCommissionsDto {
+  @IsOptional() @IsString() search?: string;
   @IsOptional() @IsEnum(CommissionStatus) status?: CommissionStatus;
   @IsOptional() @IsEnum(CommissionBeneficiary) beneficiary?: CommissionBeneficiary;
   @IsOptional() @IsUUID() companyId?: string;
+  @IsOptional() @IsEnum(QuoteKind) kind?: QuoteKind;
+  /** Período do lançamento (`createdAt`). */
   @IsOptional() @IsDateString() from?: string;
   @IsOptional() @IsDateString() to?: string;
+  /** Período do pagamento (`paymentDate`). */
+  @IsOptional() @IsDateString() paymentFrom?: string;
+  @IsOptional() @IsDateString() paymentTo?: string;
 
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) perPage?: number;

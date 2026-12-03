@@ -143,7 +143,6 @@ export default function Reports() {
 
   return (
     <Page
-      wide
       title="Relatórios"
       description="Produção e rankings a partir das averbações definitivas emitidas no período, em dólar."
       actions={

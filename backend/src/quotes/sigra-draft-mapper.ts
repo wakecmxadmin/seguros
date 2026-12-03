@@ -52,6 +52,10 @@ export interface QuoteSigraDraft {
     clientDocument: string | null;
     currencyCode: string | null;
     originLocode: string | null;
+    /** Importação aérea: código IATA do aeroporto de embarque (`"MIA - Estados Unidos"`). */
+    originIata: string | null;
+    /** País de origem por nome, quando não há UN/LOCODE (aéreo, agenciamento). */
+    originCountryName: string | null;
     destinationCountryName: string | null;
     /** Importação: o destino é sempre o Brasil. */
     destinationCountryIso2: string | null;
@@ -190,6 +194,24 @@ export function extractSigraId(text: string | null | undefined): number | null {
   return matches ? Number(matches[matches.length - 1]) : null;
 }
 
+/**
+ * Processo SIGRA de uma cotação a partir do que ela já carrega: a referência
+ * externa `SIGRA` quando existir; senão o número de 7 dígitos dentro da
+ * referência livre, que é como o legado sempre registrou (docs/21, rodada 8).
+ * Não consulta o SIGRA — só diz a qual processo a cotação aponta.
+ */
+export function resolveSigraId(
+  reference: string | null | undefined,
+  externalReferences: Array<{ source: string; value: string }>,
+): { sigraId: number; linkedBy: 'link' | 'reference' } | null {
+  const link = externalReferences.find((r) => r.source === 'SIGRA');
+  const fromLink = link ? extractSigraId(link.value) ?? (Number(link.value) || null) : null;
+  if (fromLink) return { sigraId: fromLink, linkedBy: 'link' };
+
+  const fromReference = extractSigraId(reference);
+  return fromReference ? { sigraId: fromReference, linkedBy: 'reference' } : null;
+}
+
 /** "MaterialUsado" em qualquer item → USED; itens só novos/encomenda → NEW; sem dado → null. */
 export function cargoConditionOf(items: Array<{ condicaoMercadoria?: string | null }>): 'NEW' | 'USED' | null {
   const values = items.map((i) => i.condicaoMercadoria?.trim().toLowerCase()).filter(Boolean);
@@ -274,9 +296,7 @@ export function mapSigraToQuoteDraft(data: SigraFullProcess): QuoteSigraDraft {
 
   const modal =
     modalFromSigra(summary.modalId) ?? (/awb/i.test(summary.tipoConhecimento ?? '') ? 'AIR' : null);
-  const [locodePart, ...portNameParts] = (summary.localEmbarque ?? '').split(' - ');
-  const locode = locodePart?.trim().toUpperCase() ?? '';
-  const originPortName = portNameParts.join(' - ').trim() || null;
+  const embarkation = parseEmbarkation(summary.localEmbarque);
 
   const missing: string[] = [];
   if (!summary.clientDocument) missing.push('Cliente');
@@ -312,11 +332,13 @@ export function mapSigraToQuoteDraft(data: SigraFullProcess): QuoteSigraDraft {
     keys: {
       clientDocument: digits(summary.clientDocument),
       currencyCode,
-      originLocode: /^[A-Z]{5}$/.test(locode) ? locode : null,
+      originLocode: embarkation.locode,
+      originIata: embarkation.iata,
+      originCountryName: embarkation.countryName,
       destinationCountryName: null,
       destinationCountryIso2: 'BR',
       originCountryIso2: null,
-      originPortName,
+      originPortName: embarkation.portName,
       destinationPortHints: [summary.urfName, summary.terminalName].filter((v): v is string => Boolean(v)),
     },
     info: {
@@ -340,28 +362,38 @@ export function mapSigraToQuoteDraft(data: SigraFullProcess): QuoteSigraDraft {
 }
 
 /**
- * Exportação — `pinho.age_processo` (agenciamento). O SIGRA tem a logística,
- * mas não o valor da mercadoria nem o frete segurado (docs/21, rodada 11):
- * esses ficam para o operador.
+ * Agenciamento — `pinho.age_processo`. A Pinho agencia o frete de exportações **e** de
+ * importações cujo despacho é de outro despachante (`tipo` = "Importação"; docs/21,
+ * rodada 12). Tem a logística, a moeda e o frete vendido, mas não o valor da mercadoria.
  */
 export function mapSigraAgencyToQuoteDraft(agency: SigraAgencyProcess): QuoteSigraDraft {
-  // "NAIROBI - Quênia" → "Quênia"; "Caucedo" (sem país) → null.
+  const isImport = agency.direction === 'IMPORT';
+  const currencyCode = agency.currencyCode?.trim().toUpperCase() || null;
+
+  // Exportação: "NAIROBI - Quênia" → cidade Nairobi, país Quênia; "Caucedo" (sem país) → só cidade.
   const destinationParts = agency.destination?.split(' - ') ?? [];
   const destinationCountryName =
-    destinationParts.length > 1 ? destinationParts[destinationParts.length - 1].trim() : null;
+    !isImport && destinationParts.length > 1 ? destinationParts[destinationParts.length - 1].trim() : null;
 
-  // "CURITIBA VIA GUARULHOS" → "Curitiba"; "SANTIAGO DE CHILE - Chile" → "Santiago De Chile".
+  // "CURITIBA VIA GUARULHOS" → "Curitiba"; "NINGBO" → "Ningbo".
   const originCityName = cityFromText(agency.origin?.split(/\s+VIA\s+|\s+-\s+/i)[0]);
-  const destinationCityName =
-    destinationParts.length > 1 ? cityFromText(destinationParts.slice(0, -1).join(' - ')) : null;
+  const destinationCityName = isImport
+    ? null // importação: a cidade do cliente (perfil/cadastro), resolvida no service
+    : destinationParts.length > 1
+      ? cityFromText(destinationParts.slice(0, -1).join(' - '))
+      : null;
 
-  const missing = ['Valor da mercadoria', 'Frete'];
+  // Na importação o frete vendido pela Pinho é o frete segurado do legado (4 de 6 conferidos).
+  const freight = isImport ? toNumber(agency.freightSold) : null;
+
+  const missing = ['Valor da mercadoria'];
+  if (freight === null) missing.push('Frete');
   if (!agency.clientDocument) missing.unshift('Cliente');
-  missing.push('Moeda');
+  if (!currencyCode) missing.push('Moeda');
 
   return {
     sigraId: agency.id,
-    kind: 'EXPORT',
+    kind: isImport ? 'IMPORT' : 'EXPORT',
     suggestion: {
       modal: modalFromSigra(agency.modalId),
       incoterm: incotermFromSigra(agency.incotermCode),
@@ -370,7 +402,7 @@ export function mapSigraAgencyToQuoteDraft(agency: SigraAgencyProcess): QuoteSig
       invoiceNumber: agency.clientReference,
       commodityDescription: null,
       cost: null,
-      freight: null,
+      freight,
       taxes: null,
       reference: referenceFor(agency.codigo, agency.id),
       clientId: null,
@@ -381,19 +413,22 @@ export function mapSigraAgencyToQuoteDraft(agency: SigraAgencyProcess): QuoteSig
       originCityName,
       destinationCityName,
       destinationStateName: null,
-      departureForecast: agency.departureDate,
+      departureForecast: isImport ? null : agency.departureDate,
       cargoCondition: null,
       destinationPortId: null,
     },
     keys: {
       clientDocument: digits(agency.clientDocument),
-      currencyCode: null,
+      currencyCode,
       originLocode: null,
+      originIata: null,
+      originCountryName: isImport ? agency.originCountryName ?? null : null,
       destinationCountryName,
-      destinationCountryIso2: null,
-      originCountryIso2: 'BR',
+      destinationCountryIso2: isImport ? 'BR' : null,
+      originCountryIso2: isImport ? null : 'BR',
       originPortName: null,
-      destinationPortHints: [],
+      // "SANTOS", "PARANAGUA", "CURITIBA" — casa com o porto/aeroporto do cadastro.
+      destinationPortHints: isImport && agency.destination ? [agency.destination] : [],
     },
     info: {
       clientName: agency.clientName,
@@ -408,11 +443,39 @@ export function mapSigraAgencyToQuoteDraft(agency: SigraAgencyProcess): QuoteSig
       destination: [agency.destination, agency.finalDestination].filter(Boolean).join(' → ') || null,
       exporterName: null,
       exchangeRate: null,
-      currencyCode: null,
+      currencyCode,
       processRate: null,
       taxes: null,
       taxesFromProfile: false,
     },
     missing,
   };
+}
+
+/**
+ * Porto/aeroporto de embarque da importação (`imp_processo.local_embarque`):
+ * - marítimo: `"CNTAO - TSINGTAO"` — UN/LOCODE (5 letras) e nome;
+ * - aéreo: `"KUL - Kuala Lumpur Intl - Malasia"` ou `"FRA - Alemanha"` — IATA (3 letras),
+ *   nome opcional e o país no fim.
+ */
+export function parseEmbarkation(text: string | null | undefined): {
+  locode: string | null;
+  iata: string | null;
+  portName: string | null;
+  countryName: string | null;
+} {
+  const parts = (text ?? '').split(' - ').map((p) => p.trim()).filter(Boolean);
+  const code = parts[0]?.toUpperCase() ?? '';
+  if (/^[A-Z]{5}$/.test(code)) {
+    return { locode: code, iata: null, portName: parts.slice(1).join(' - ') || null, countryName: null };
+  }
+  if (/^[A-Z]{3}$/.test(code)) {
+    return {
+      locode: null,
+      iata: code,
+      portName: parts.length > 2 ? parts.slice(1, -1).join(' - ') : null,
+      countryName: parts.length > 1 ? parts[parts.length - 1] : null,
+    };
+  }
+  return { locode: null, iata: null, portName: null, countryName: null };
 }

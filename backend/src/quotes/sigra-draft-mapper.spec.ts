@@ -7,6 +7,7 @@ import {
   summarizeItems,
   cargoConditionOf,
   matchPortByName,
+  parseEmbarkation,
   taxesInCurrency,
   processRateOf,
 } from './sigra-draft-mapper';
@@ -286,5 +287,67 @@ describe('matchPortByName', () => {
   it('não casa "PORTO" solto nem texto desconhecido', () => {
     expect(match('PORTO SECO DE FOZ DO IGUACU')).toBeNull();
     expect(match()).toBeNull();
+  });
+});
+
+describe('mapSigraAgencyToQuoteDraft (agenciamento de importação)', () => {
+  // 1903735 — Age do Brasil, LCL Ningbo → Santos, frete 648,27 USD no legado.
+  const draft = mapSigraAgencyToQuoteDraft(
+    agency({
+      direction: 'IMPORT',
+      modalId: '1',
+      cargoType: 'LCL',
+      incotermCode: 'FOB',
+      origin: 'NINGBO',
+      destination: 'SANTOS',
+      originCountryName: 'China',
+      currencyCode: 'USD',
+      freightSold: '648.27000',
+      flight: null,
+      vesselName: 'EVER FIT',
+      voyage: 'VFIT0027W',
+    }),
+  );
+
+  it('vira cotação de importação, com destino Brasil e porto pelo texto', () => {
+    expect(draft.kind).toBe('IMPORT');
+    expect(draft.keys.destinationCountryIso2).toBe('BR');
+    expect(draft.keys.originCountryIso2).toBeNull();
+    expect(draft.keys.originCountryName).toBe('China');
+    expect(draft.keys.destinationPortHints).toEqual(['SANTOS']);
+    expect(draft.suggestion.originCityName).toBe('Ningbo');
+    expect(draft.suggestion.destinationCityName).toBeNull();
+    expect(draft.suggestion.departureForecast).toBeNull();
+  });
+
+  it('frete vendido e moeda do agenciamento; só falta o valor da mercadoria', () => {
+    expect(draft.suggestion.freight).toBe(648.27);
+    expect(draft.keys.currencyCode).toBe('USD');
+    expect(draft.missing).toEqual(['Valor da mercadoria']);
+    expect(draft.info.vessel).toBe('EVER FIT · VFIT0027W');
+  });
+
+  it('na exportação o frete vendido não é usado', () => {
+    const exp = mapSigraAgencyToQuoteDraft(agency({ freightSold: '711.20000', currencyCode: 'USD' }));
+    expect(exp.suggestion.freight).toBeNull();
+    expect(exp.missing).toEqual(['Valor da mercadoria', 'Frete']);
+  });
+});
+
+describe('parseEmbarkation', () => {
+  it('marítimo com UN/LOCODE', () => {
+    expect(parseEmbarkation('CNTAO - TSINGTAO')).toEqual({ locode: 'CNTAO', iata: null, portName: 'TSINGTAO', countryName: null });
+  });
+  it('aéreo com IATA, nome e país (textos reais do SIGRA)', () => {
+    expect(parseEmbarkation('KUL - Kuala Lumpur Intl - Malasia')).toEqual({
+      locode: null, iata: 'KUL', portName: 'Kuala Lumpur Intl', countryName: 'Malasia',
+    });
+    expect(parseEmbarkation('MIA - Estados Unidos')).toEqual({
+      locode: null, iata: 'MIA', portName: null, countryName: 'Estados Unidos',
+    });
+  });
+  it('vazio ou fora do padrão', () => {
+    expect(parseEmbarkation(null).locode).toBeNull();
+    expect(parseEmbarkation('NINGBO').iata).toBeNull();
   });
 });

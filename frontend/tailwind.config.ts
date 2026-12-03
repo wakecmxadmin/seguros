@@ -43,6 +43,8 @@ export default {
         quote: 'hsl(var(--status-quote))',
         provisional: 'hsl(var(--status-provisional))',
         final: 'hsl(var(--status-final))',
+        'kind-import': 'hsl(var(--kind-import))',
+        'kind-export': 'hsl(var(--kind-export))',
 
         success: 'hsl(var(--success))',
         warning: 'hsl(var(--warning))',
@@ -70,6 +72,13 @@ export default {
           from: { opacity: '0', transform: 'translateY(6px)' },
           to: { opacity: '1', transform: 'translateY(0)' },
         },
+      },
+      // Transparências fora da escala padrão usadas nos fundos sutis (badges, item
+      // ativo, alertas). Sem elas o Tailwind descarta `bg-x/12` sem avisar.
+      opacity: {
+        6: '0.06',
+        8: '0.08',
+        12: '0.12',
       },
       animation: {
         'fade-in': 'fade-in .18s ease-out',

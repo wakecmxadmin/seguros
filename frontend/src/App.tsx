@@ -26,6 +26,7 @@ import Reports from '@/features/reports/Reports';
 import Alerts from '@/features/alerts/Alerts';
 import EndorsementPrint from '@/features/documents/EndorsementPrint';
 import EndorsementSelectionPrint from '@/features/documents/EndorsementSelectionPrint';
+import QuotesPrint from '@/features/documents/QuotesPrint';
 import MyAccount from '@/pages/MyAccount';
 import Forbidden from '@/pages/Forbidden';
 import NotFound from '@/pages/NotFound';
@@ -61,6 +62,9 @@ export default function App() {
             <Route element={<ProtectedRoute permission="document:generate" />}>
               <Route path="/print/endorsements/:id" element={<EndorsementPrint />} />
               <Route path="/print/endorsement-selection" element={<EndorsementSelectionPrint />} />
+            </Route>
+            <Route element={<ProtectedRoute permission="report:export" />}>
+              <Route path="/print/quotes" element={<QuotesPrint />} />
             </Route>
 
             <Route element={<AppLayout />}>

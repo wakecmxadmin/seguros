@@ -33,6 +33,10 @@
     --status-provisional: 310 53% 46%; /* era rosa    */
     --status-final: 158 46% 34%;       /* era branco  */
 
+    /* Operação: azul x laranja — opostos, e fora das cores de status. */
+    --kind-import: 224 72% 40%;
+    --kind-export: 24 88% 46%;
+
     --success: 142 54% 40%;
     --warning: 35 80% 57%;
     --danger: 0 65% 55%;
@@ -77,6 +81,9 @@
     --status-quote: 43 85% 60%;
     --status-provisional: 310 60% 72%;
     --status-final: 158 50% 56%;
+
+    --kind-import: 217 91% 68%;
+    --kind-export: 24 92% 62%;
 
     --success: 152 60% 52%;
     --warning: 38 92% 60%;

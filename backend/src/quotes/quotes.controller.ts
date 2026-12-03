@@ -1,14 +1,15 @@
 import {
-  Body, Controller, Delete, Get, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Query, Req,
-  UseGuards,
+  Body, Controller, Delete, Get, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Query, Req, Res,
+  StreamableFile, UseGuards,
 } from '@nestjs/common';
 import { QuoteKind } from '@prisma/client';
 import { IsIn, IsOptional, IsString, MinLength } from 'class-validator';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { QuotesService } from './quotes.service';
 import {
-  CancelQuoteDto, DecideQuoteDto, ListQuotesDto, PreviewQuoteDto, SaveQuoteDto,
+  CancelQuoteDto, DecideQuoteDto, ExportQuotesDto, ListQuotesDto, PreviewQuoteDto, SaveQuoteDto,
 } from './dto/quotes.dto';
+import { quotesCsv, quotesWorkbook } from './quotes-export';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
@@ -40,6 +41,36 @@ export class QuotesController {
   @Get()
   list(@Query() filters: ListQuotesDto, @CurrentUser() user: AuthenticatedUser) {
     return this.quotes.list(filters, user);
+  }
+
+  /**
+   * Exporta a lista com os filtros ativos: planilha, CSV ou JSON (este alimenta
+   * a página de impressão, de onde sai o PDF). Antes de `:id`, que capturaria "export".
+   */
+  @RequirePermissions('quote:list', 'report:export')
+  @Get('export')
+  async export(
+    @Query() { format, ...filters }: ExportQuotesDto,
+    @CurrentUser() user: AuthenticatedUser,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const data = await this.quotes.exportRows(filters, user);
+    // Avisa o front quando o teto de linhas cortou o resultado.
+    res.setHeader('X-Total-Count', String(data.total));
+
+    if (format === 'json') return data;
+
+    if (format === 'csv') {
+      const file = quotesCsv(data.rows);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+      return file.content;
+    }
+
+    const file = await quotesWorkbook(data.rows);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    return new StreamableFile(file.buffer);
   }
 
   @RequirePermissions('quote:list')
@@ -99,7 +130,7 @@ export class QuotesController {
   @RequirePermissions('quote:list')
   @Get(':id')
   findOne(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.quotes.findOne(id, user);
+    return this.quotes.findOneForView(id, user);
   }
 
   /**

@@ -142,6 +142,23 @@
   (MaterialUsado = usada); **porto de destino** pela URF de chegada (`global.sx_urf`) ou recinto
   (`global.sx_recinto`), casado por nome com os portos brasileiros do cadastro — o legado deixava
   "Outro" em 400/400. 135 testes passam.
+  — 03/12/2026 (2): primeira rodada das amostras: 9 importações batem com o legado (≤ 0,6 %). Corrigido: **agenciamento de importação** (`age_processo.tipo`) era tratado como exportação — agora vira importação, com frete = `vl_subtotal_venda` (4 de 6 batem com o legado), moeda (`id_moeda_calculo_total`), país de origem e porto de destino pelo texto; **origem aérea** pelo IATA (`"MIA - Estados Unidos"`), cadastrando o aeroporto se faltar; país por nome sem acento. A levar à operação: moeda do 1901631 (CNY × USD) e 1914960 (CNY × iene), impostos aéreos 1,5–2,5× o legado, fretes divergentes.
+  — 03/12/2026: script **`npm run sigra:samples`** (`backend/scripts/sigra-samples.ts`, só o usuário
+  roda): 30 processos reais (23 importações de clientes distintos + 7 exportações) que existem no
+  SIGRA **e** nos numerários do legado, montados pelo mesmo caminho do "Puxar do SIGRA" + perfil;
+  gera `amostras-sigra.xlsx` com Plataforma × Legado (I.S., prêmio, impostos, rota…) e coluna para a
+  operação comentar. `--apply` cria as cotações (marcadas "Amostra SIGRA"), `--remove` apaga. — 03/12/2026 (3): o
+  `--apply` também grava as **averbações reais do legado** de cada amostra (numerário: `nuProvisoria`
+  → P-####, `id.nuAverbacao` → D-######/E-#####, I.S./prêmios/câmbio, saída, conhecimento, navio).
+  **Achado:** no legado as 324 exportações não têm provisória (`nuProvisoria` = 0) — a plataforma
+  hoje exige provisória antes da definitiva; confirmar com a operação. **Numeração:** o banco novo
+  começaria em P-0001/D-000001/E-00001 (legado em P-2088, D-107160, E-50316) — falta parâmetro de
+  número inicial, e confirmar se o D/E vem da seguradora. — 03/12/2026 (4): `--apply` aplicado
+  (22 provisórias + 29 definitivas). O script agora gera também as **comissões** das definitivas
+  importadas (percentual do legado × prêmio do cliente — mesma regra da emissão). **Achado:** o
+  legado converte a comissão em R$ pelo câmbio do **pagamento do numerário** (`txDolarNumerario`);
+  a plataforma usa o câmbio da averbação — conferir com a operação qual vale. Numerário fica manual
+  na tela até decidir a tarefa 68.
 
 - [x] **54.** **Inserir "Cadastro de Seguradora"** (demanda do cliente, 03/11/2026). — Cadastros →
   Seguro → **Seguradoras**, que abre o cadastro unificado de Empresas restrito ao papel Seguradora,
