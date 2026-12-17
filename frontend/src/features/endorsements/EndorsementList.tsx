@@ -29,6 +29,7 @@ import { KindBadge } from '../quotes/QuoteList';
 import { EndorsementDrawer } from './EndorsementDrawer';
 import { EndorsementSelectionDialog } from './EndorsementSelectionDialog';
 import {
+  DEFAULT_ENDORSEMENT_FILTERS,
   EMPTY_ENDORSEMENT_FILTERS,
   endorsementFilterChips,
   EndorsementFiltersPopover,
@@ -58,6 +59,8 @@ export interface EndorsementRow {
   balancePercent: string;
   /** Número do processo no SIGRA da cotação de origem, quando houver. */
   sigraId: number | null;
+  /** Definitivas já averbadas dentro desta provisória. */
+  _count?: { children: number };
   /** Prorrogações ativas (só definitivas). */
   extensions?: { sequence: number }[];
   currency: { code: string } | null;
@@ -67,6 +70,7 @@ export interface EndorsementRow {
     number: number;
     kind: 'IMPORT' | 'EXPORT';
     modal: keyof typeof Modal;
+    singleProvisional?: boolean;
     client: CompanyName;
     partner: CompanyName | null;
     insurer: CompanyName | null;
@@ -117,9 +121,9 @@ export default function EndorsementList() {
   const [selectedId, setSelectedId] = useState<string | null>(params.get('open'));
 
   // Busca, filtros e paginação ficam salvos na sessão, por usuário.
-  const [view, setView] = useSessionState(`endorsements-list:${user?.id ?? 'anon'}`, {
+  const [view, setView] = useSessionState(`endorsements-list-v2:${user?.id ?? 'anon'}`, {
     search: '',
-    filters: EMPTY_ENDORSEMENT_FILTERS,
+    filters: DEFAULT_ENDORSEMENT_FILTERS,
     page: 1,
     perPage: 50 as number,
   });
@@ -147,6 +151,8 @@ export default function EndorsementList() {
         params: {
           ...(search ? { search } : {}),
           ...endorsementFiltersToParams(filters),
+          // Definitivas de provisória única ficam dentro da mãe; só aparecem soltas na aba Definitivas.
+          ...(filters.type === 'FINAL' ? {} : { hideSingleChildren: 'true' }),
           page,
           perPage,
         },
@@ -298,6 +304,14 @@ export default function EndorsementList() {
           <Badge variant={row.type === 'PROVISIONAL' ? 'provisional' : 'final'} dot>
             {TYPE_LABEL[row.type]}
           </Badge>
+          {row.type === 'PROVISIONAL' && row.quote.singleProvisional && (
+            <Badge
+              variant="info"
+              title={`Provisória única — recebe várias definitivas (${row._count?.children ?? 0} averbada${row._count?.children === 1 ? '' : 's'})`}
+            >
+              PU · {row._count?.children ?? 0}
+            </Badge>
+          )}
           {!!row.extensions?.length && (
             <Badge variant="warning" title="Prorrogada">
               PRG-{row.extensions[row.extensions.length - 1].sequence}

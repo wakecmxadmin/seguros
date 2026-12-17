@@ -49,6 +49,11 @@ export class IssueFinalDto {
   @IsOptional() @IsUUID()
   vesselId?: string;
 
+  /** Processo SIGRA que está sendo averbado nesta definitiva. */
+  @IsOptional() @EmptyToUndefined() @Type(() => Number)
+  @IsInt({ message: 'A referência SIGRA deve ser numérica.' }) @Min(1)
+  sigraId?: number;
+
   @IsOptional() @EmptyToUndefined() @IsString()
   notes?: string;
 }
@@ -71,6 +76,10 @@ export class ListEndorsementsDto {
   /** Período da atracação (`berthingDate`). */
   @IsOptional() @IsDateString() berthingFrom?: string;
   @IsOptional() @IsDateString() berthingTo?: string;
+  /** 'true' esconde as definitivas filhas de provisória única — elas ficam dentro da mãe. */
+  @IsOptional() @IsString() hideSingleChildren?: string;
+  /** 'true' traz só provisórias ainda em aberto (nem baixadas, nem canceladas). */
+  @IsOptional() @IsString() openOnly?: string;
   /** 'true' traz apenas provisórias com saldo disponível. */
   @IsOptional() @IsString() withBalance?: string;
   /** 'true' traz só definitivas com prorrogação ativa ("Definitivas em Prorrogação"). */

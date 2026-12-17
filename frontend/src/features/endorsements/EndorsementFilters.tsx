@@ -12,6 +12,8 @@ export interface EndorsementFilters {
   kind: string;
   /** 'true' = só provisórias com saldo a averbar. */
   withBalance: string;
+  /** 'true' = só provisórias em aberto (nem baixadas, nem canceladas). */
+  openOnly: string;
   issueFrom: string;
   issueTo: string;
   berthingFrom: string;
@@ -23,6 +25,7 @@ export const EMPTY_ENDORSEMENT_FILTERS: EndorsementFilters = {
   position: '',
   kind: '',
   withBalance: '',
+  openOnly: '',
   issueFrom: '',
   issueTo: '',
   berthingFrom: '',
@@ -50,6 +53,7 @@ export function endorsementFiltersToParams(f: EndorsementFilters): Record<string
     position: f.position,
     kind: f.kind,
     withBalance: f.withBalance,
+    openOnly: f.openOnly,
     from: f.issueFrom,
     to: f.issueTo,
     berthingFrom: f.berthingFrom,
@@ -70,6 +74,7 @@ export function endorsementFilterChips(f: EndorsementFilters) {
     });
   if (f.kind) chips.push({ label: QuoteKind[f.kind as keyof typeof QuoteKind], clear: ['kind'] });
   if (f.withBalance) chips.push({ label: 'Com saldo', clear: ['withBalance'] });
+  if (f.openOnly) chips.push({ label: 'Em aberto', clear: ['openOnly'] });
   if (f.issueFrom || f.issueTo)
     chips.push({
       label: `Emissão ${rangeLabel({ from: f.issueFrom, to: f.issueTo })}`,
@@ -160,3 +165,14 @@ export function EndorsementFiltersPopover({
     </FiltersPopover>
   );
 }
+
+/**
+ * Visão de abertura de Averbações: só provisórias em aberto — as únicas (PU), que recebem
+ * várias definitivas, e as normais que aguardam a atracação. As definitivas já emitidas
+ * ficam um clique adiante (e as da PU, dentro da provisória mãe).
+ */
+export const DEFAULT_ENDORSEMENT_FILTERS: EndorsementFilters = {
+  ...EMPTY_ENDORSEMENT_FILTERS,
+  type: 'PROVISIONAL',
+  openOnly: 'true',
+};

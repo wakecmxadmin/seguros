@@ -27,6 +27,7 @@ import {
 } from './dto/endorsements.dto';
 import { extensionFigures } from './extension-math';
 import { resolveSigraId } from '../quotes/sigra-draft-mapper';
+import { SigraProcessService } from '../sigra/sigra-process.service';
 
 const listInclude = {
   currency: { select: { id: true, code: true } },
@@ -38,6 +39,7 @@ const listInclude = {
       reference: true,
       kind: true,
       modal: true,
+      singleProvisional: true,
       // Só para resolver o processo SIGRA da cotação (`sigraId` na listagem).
       externalReferences: { where: { source: 'SIGRA' }, select: { source: true, value: true } },
       client: { select: { id: true, legalName: true, tradeName: true } },
@@ -51,6 +53,8 @@ const listInclude = {
     select: { sequence: true },
     orderBy: { sequence: 'asc' },
   },
+  // Quantas definitivas já foram averbadas dentro da provisória (PU).
+  _count: { select: { children: { where: { position: { not: EndorsementPosition.CANCELED } } } } },
 } satisfies Prisma.EndorsementInclude;
 
 function round(value: number, digits = 2) {
@@ -65,6 +69,7 @@ export class EndorsementsService {
     private audit: AuditService,
     private fx: FxService,
     private settings: SettingsService,
+    private sigra: SigraProcessService,
   ) {}
 
   // -------------------------------------------------------------------------
@@ -122,6 +127,16 @@ export class EndorsementsService {
             ],
           }
         : {}),
+      // Definitivas de provisória única aparecem dentro da mãe, não como linha própria.
+      ...(filters.hideSingleChildren === 'true'
+        ? { NOT: { type: EndorsementType.FINAL, parentId: { not: null }, quote: { singleProvisional: true } } }
+        : {}),
+      ...(filters.openOnly === 'true'
+        ? {
+            type: EndorsementType.PROVISIONAL,
+            position: { notIn: [EndorsementPosition.SETTLED, EndorsementPosition.CANCELED] },
+          }
+        : {}),
       /// Só provisórias com saldo — usado pela tela de emissão de definitiva.
       ...(filters.withBalance === 'true'
         ? { type: EndorsementType.PROVISIONAL, balance: { gt: 0 } }
@@ -144,7 +159,9 @@ export class EndorsementsService {
 
     const withSigra = items.map((item) => ({
       ...item,
-      sigraId: resolveSigraId(item.quote.reference, item.quote.externalReferences)?.sigraId ?? null,
+      // O vínculo da própria definitiva (PU) vale mais que o da cotação.
+      sigraId:
+        item.sigraId ?? resolveSigraId(item.quote.reference, item.quote.externalReferences)?.sigraId ?? null,
     }));
 
     return {
@@ -163,7 +180,7 @@ export class EndorsementsService {
         ...listInclude,
         parent: { select: { id: true, number: true, balance: true } },
         children: {
-          select: { id: true, number: true, insuredAmount: true, issuedAt: true, position: true },
+          select: { id: true, number: true, insuredAmount: true, issuedAt: true, position: true, sigraId: true },
           orderBy: { sequence: 'asc' },
         },
         positionHistory: { orderBy: { createdAt: 'desc' } },
@@ -341,6 +358,23 @@ export class EndorsementsService {
       );
     }
 
+    // Um processo SIGRA só pode ser averbado uma vez (definitivas canceladas liberam o processo).
+    if (dto.sigraId) {
+      const duplicate = await this.prisma.endorsement.findFirst({
+        where: {
+          sigraId: dto.sigraId,
+          type: EndorsementType.FINAL,
+          position: { not: EndorsementPosition.CANCELED },
+        },
+        select: { number: true },
+      });
+      if (duplicate) {
+        throw new BadRequestException(
+          `O processo SIGRA ${dto.sigraId} já foi averbado na definitiva ${duplicate.number}.`,
+        );
+      }
+    }
+
     const balance = Number(provisional.balance);
     const amount = round(dto.insuredAmount);
 
@@ -382,6 +416,7 @@ export class EndorsementsService {
           position: EndorsementPosition.FOLLOW_UP,
           quoteId: provisional.quoteId,
           parentId: provisional.id,
+          sigraId: dto.sigraId ?? null,
           issuedAt: new Date(),
           berthingDate,
           blNumber: dto.blNumber ?? provisional.blNumber,
@@ -434,11 +469,62 @@ export class EndorsementsService {
       action: 'endorsement_final_issued',
       entity: 'Endorsement',
       entityId: result.id,
-      after: { number, insuredAmount: amount, provisional: provisional.number, newBalance },
+      after: { number, insuredAmount: amount, provisional: provisional.number, newBalance, sigraId: dto.sigraId ?? null },
       ...ctx,
     });
 
     return result;
+  }
+
+  /**
+   * Dados do processo SIGRA para averbar dentro de uma provisória (PU): chegada,
+   * conhecimento, containers, navio e documentos. Só leitura, via serviço do SIGRA —
+   * nunca grava nada nem consulta o banco direto daqui.
+   */
+  async lookupSigra(sigraId: number) {
+    if (!this.sigra.isConfigured()) {
+      throw new BadRequestException('A integração com o SIGRA não está configurada neste ambiente.');
+    }
+    const kind = await this.sigra.getKind(sigraId);
+    if (!kind) throw new NotFoundException(`Processo ${sigraId} não encontrado no SIGRA.`);
+
+    const duplicate = await this.prisma.endorsement.findFirst({
+      where: { sigraId, type: EndorsementType.FINAL, position: { not: EndorsementPosition.CANCELED } },
+      select: { number: true },
+    });
+    const documents = await this.sigra.getDocuments(sigraId);
+    const base = { sigraId, kind, documents, alreadyEndorsedBy: duplicate?.number ?? null };
+
+    if (kind === 'IMPORT') {
+      const [summary, containers] = await Promise.all([
+        this.sigra.getSummary(sigraId),
+        this.sigra.getContainers(sigraId),
+      ]);
+      return {
+        ...base,
+        code: summary?.codigo ?? null,
+        clientName: summary?.clientName ?? null,
+        arrivalDate: summary?.arrivalDate ?? null,
+        documentNumber: summary?.docCarga ?? null,
+        vessel: null as string | null,
+        containers: containers.map((c) => c.numero).filter((n): n is string => !!n),
+      };
+    }
+    if (kind === 'AGENCY') {
+      const agency = await this.sigra.getAgencyProcess(sigraId);
+      return {
+        ...base,
+        code: agency?.codigo ?? null,
+        clientName: agency?.clientName ?? null,
+        arrivalDate: agency?.arrivalDate ?? null,
+        documentNumber: agency?.documentNumber ?? null,
+        vessel: agency?.vesselName ?? null,
+        containers: [] as string[],
+      };
+    }
+    throw new BadRequestException(
+      `O processo ${sigraId} não é de importação nem de agenciamento no SIGRA.`,
+    );
   }
 
   /**

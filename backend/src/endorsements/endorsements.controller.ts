@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UseGuards,
+  Body, Controller, Get, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Query, Req, Res, UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { EndorsementsService } from './endorsements.service';
@@ -57,6 +57,16 @@ export class EndorsementsController {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.send(content);
+  }
+
+  /**
+   * Consulta um processo SIGRA para averbar dentro de uma provisória: chegada, conhecimento,
+   * containers e documentos. Só leitura — nada é gravado.
+   */
+  @RequirePermissions('endorsement:issue_final')
+  @Get('sigra/:sigraId')
+  lookupSigra(@Param('sigraId', ParseIntPipe) sigraId: number) {
+    return this.endorsements.lookupSigra(sigraId);
   }
 
   @RequirePermissions('endorsement:list')

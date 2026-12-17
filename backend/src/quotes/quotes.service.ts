@@ -1200,6 +1200,7 @@ export class QuotesService {
         total: byKind.reduce((sum, r) => sum + r._count._all, 0),
       },
       totals: {
+        quote: countOf(allByStatus, 'status', QuoteStatus.QUOTE),
         import: countOf(allByKind, 'kind', QuoteKind.IMPORT),
         export: countOf(allByKind, 'kind', QuoteKind.EXPORT),
         provisional: countOf(allByStatus, 'status', QuoteStatus.PROVISIONAL),

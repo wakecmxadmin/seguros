@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, Anchor, FilePlus2, History, Printer, Ship } from 'lucide-react';
+import { AlertTriangle, Anchor, ExternalLink, FilePlus2, History, Printer, Search, Ship } from 'lucide-react';
 import {
   Dialog,
   DialogBody,
@@ -152,6 +152,9 @@ export function EndorsementDrawer({ id, onClose }: EndorsementDrawerProps) {
                         <li key={child.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                           <span className="tabular text-[13.5px] font-medium text-foreground">
                             {child.number}
+                          </span>
+                          <span className="tabular text-[13px] text-muted-foreground">
+                            {child.sigraId ? `SIGRA ${child.sigraId}` : '—'}
                           </span>
                           <span className="text-[13px] text-muted-foreground">
                             {formatDate(child.issuedAt)}
@@ -339,6 +342,18 @@ function Row({
   );
 }
 
+interface SigraLookup {
+  sigraId: number;
+  code: string | null;
+  clientName: string | null;
+  arrivalDate: string | null;
+  documentNumber: string | null;
+  vessel: string | null;
+  containers: string[];
+  alreadyEndorsedBy: string | null;
+  documents: { type: string | null; number: string | null; fileName: string | null; url: string; createdAt: string | null }[];
+}
+
 function IssueFinalDialog({
   provisional,
   onClose,
@@ -348,6 +363,7 @@ function IssueFinalDialog({
   onClose: () => void;
   onIssued: () => void;
 }) {
+  const { can } = useAuth();
   const balance = Number(provisional.balance);
   const [values, setValues] = useState({
     insuredAmount: formatMoney(balance),
@@ -357,9 +373,38 @@ function IssueFinalDialog({
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  // Sugestão do SIGRA (docs/21): chegada e conhecimento do processo vinculado.
-  // Só sugere — o operador decide se usa.
-  const sigra = useSigraOverview(provisional.quoteId ?? provisional.quote?.id);
+  // Provisória única (PU): o processo SIGRA não vem da cotação — é informado aqui, em cada
+  // definitiva, e puxa os dados e documentos do processo para dentro da averbação.
+  const isSingle = !!provisional.quote?.singleProvisional;
+  const [sigraRef, setSigraRef] = useState('');
+  const [sigraInfo, setSigraInfo] = useState<SigraLookup | null>(null);
+
+  const lookup = useMutation({
+    mutationFn: async () => {
+      const { data } = await api.get<SigraLookup>(`/endorsements/sigra/${sigraRef.trim()}`);
+      return data;
+    },
+    onSuccess: (data) => {
+      setSigraInfo(data);
+      // Preenche só o que está vazio — o que o operador já digitou não é sobrescrito.
+      setValues((v) => ({
+        ...v,
+        berthingDate: v.berthingDate || data.arrivalDate?.slice(0, 10) || '',
+        blNumber: v.blNumber.trim() ? v.blNumber : (data.documentNumber ?? ''),
+        containerNumber: v.containerNumber.trim()
+          ? v.containerNumber
+          : data.containers.slice(0, 3).join(', '),
+      }));
+    },
+    onError: (error) => {
+      setSigraInfo(null);
+      toast.error(errorMessage(error, 'Não foi possível consultar o SIGRA.'));
+    },
+  });
+
+  // Sugestão do SIGRA (docs/21): chegada e conhecimento do processo vinculado à cotação.
+  // Só sugere — o operador decide se usa. Na PU não se aplica (cada definitiva tem o seu processo).
+  const sigra = useSigraOverview(isSingle ? undefined : (provisional.quoteId ?? provisional.quote?.id));
   const sigraData = sigra.data?.status === 'ok' ? sigra.data : null;
   const sigraArrival = sigraData?.arrivalDate ?? null;
   const sigraBl = sigraData?.documentNumber ?? null;
@@ -375,6 +420,7 @@ function IssueFinalDialog({
         berthingDate: values.berthingDate || undefined,
         blNumber: values.blNumber || undefined,
         containerNumber: values.containerNumber || undefined,
+        sigraId: sigraInfo?.sigraId,
       }),
     onSuccess: ({ data }) => {
       toast.success(`Definitiva ${data.number} emitida.`);
@@ -392,6 +438,8 @@ function IssueFinalDialog({
     if (amount <= 0) found.insuredAmount = 'Informe a importância segurada.';
     else if (amount > balance) found.insuredAmount = `Excede o saldo disponível (${formatMoney(balance)}).`;
     if (!values.berthingDate) found.berthingDate = 'A definitiva exige a data de atracação.';
+    if (sigraRef.trim() && !sigraInfo) found.sigraRef = 'Busque o processo antes de emitir, ou limpe o campo.';
+    if (sigraInfo?.alreadyEndorsedBy) found.sigraRef = `Este processo já foi averbado na ${sigraInfo.alreadyEndorsedBy}.`;
 
     setErrors(found);
     if (Object.keys(found).length) return;
@@ -407,6 +455,88 @@ function IssueFinalDialog({
         />
         <form onSubmit={submit} noValidate className="contents">
           <DialogBody>
+            {can('sigra:read') && (
+              <div className="mb-4">
+                <Field
+                  label="Ref. SIGRA"
+                  htmlFor="sigraRef"
+                  error={errors.sigraRef}
+                  hint={
+                    isSingle
+                      ? 'Provisória única: informe o processo que está sendo averbado. Os dados e documentos vêm do SIGRA.'
+                      : 'Opcional: traz chegada, conhecimento e documentos do processo.'
+                  }
+                >
+                  <div className="flex gap-2">
+                    <Input
+                      id="sigraRef"
+                      className="tabular"
+                      inputMode="numeric"
+                      placeholder="Ex.: 1902980"
+                      value={sigraRef}
+                      invalid={!!errors.sigraRef}
+                      onChange={(e) => {
+                        setSigraRef(e.target.value.replace(/\D/g, ''));
+                        setSigraInfo(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && sigraRef.trim()) {
+                          e.preventDefault();
+                          lookup.mutate();
+                        }
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={!sigraRef.trim()}
+                      loading={lookup.isPending}
+                      onClick={() => lookup.mutate()}
+                    >
+                      <Search className="h-4 w-4" /> Buscar
+                    </Button>
+                  </div>
+                </Field>
+
+                {sigraInfo && (
+                  <div className="mt-2 rounded-md border border-border bg-surface-alt px-3 py-2 text-[13px]">
+                    <p className="text-foreground">
+                      <strong>{sigraInfo.code ?? `Processo ${sigraInfo.sigraId}`}</strong>
+                      {sigraInfo.clientName && <> · {sigraInfo.clientName}</>}
+                    </p>
+                    <p className="mt-0.5 text-muted-foreground">
+                      {sigraInfo.arrivalDate ? `Chegada ${formatDate(sigraInfo.arrivalDate)}` : 'Sem data de chegada'}
+                      {sigraInfo.documentNumber && ` · BL ${sigraInfo.documentNumber}`}
+                      {sigraInfo.vessel && ` · ${sigraInfo.vessel}`}
+                    </p>
+                    {sigraInfo.alreadyEndorsedBy && (
+                      <p className="mt-1 font-medium text-danger">
+                        Já averbado na {sigraInfo.alreadyEndorsedBy}.
+                      </p>
+                    )}
+                    {sigraInfo.documents.length > 0 ? (
+                      <ul className="mt-1.5 space-y-0.5">
+                        {sigraInfo.documents.map((doc) => (
+                          <li key={doc.url}>
+                            <a
+                              href={doc.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 text-navy hover:underline"
+                            >
+                              <ExternalLink className="h-3 w-3" />
+                              {[doc.type ?? doc.fileName ?? 'Documento', doc.number].filter(Boolean).join(' · ')}
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="mt-1 text-muted-foreground">Nenhum PDF anexado no SIGRA.</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
             {showSigraHint && sigraData && (
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface-alt px-3 py-2 text-[13px]">
                 <span className="text-foreground">

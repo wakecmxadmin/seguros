@@ -118,9 +118,11 @@ export default function QuoteList() {
 
   // Busca, filtros e paginação ficam salvos na sessão, por usuário: sair da tela
   // e voltar mantém a lista como a pessoa deixou.
-  const [view, setView] = useSessionState(`quotes-list:${user?.id ?? 'anon'}`, {
+  const [view, setView] = useSessionState(`quotes-list-v2:${user?.id ?? 'anon'}`, {
     search: '',
-    filters: EMPTY_FILTERS,
+    // Abre só nas cotações ainda não averbadas: o que já virou provisória/definitiva
+    // "desce" para Averbações (provisórias únicas têm uma cotação mãe, não uma por processo).
+    filters: { ...EMPTY_FILTERS, status: 'QUOTE' },
     page: 1,
     perPage: 50 as number,
   });
@@ -174,7 +176,7 @@ export default function QuoteList() {
           clients: number;
           total: number;
         };
-        totals: { import: number; export: number; provisional: number; final: number };
+        totals: { quote: number; import: number; export: number; provisional: number; final: number };
       };
     },
   });
@@ -211,6 +213,14 @@ export default function QuoteList() {
       set: { kind: 'EXPORT' },
       count: summary?.totals.export,
       dot: 'bg-kind-export',
+    },
+    {
+      label: 'Em aberto',
+      fields: ['status'],
+      active: filters.status === 'QUOTE',
+      set: { status: 'QUOTE' },
+      count: summary?.totals.quote,
+      dot: 'bg-quote',
     },
     {
       label: 'Provisórias',

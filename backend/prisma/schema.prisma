@@ -983,6 +983,11 @@ model Endorsement {
   vesselId        String?
   vessel          Vessel? @relation(fields: [vesselId], references: [id], onDelete: SetNull)
 
+  /// Processo SIGRA averbado nesta definitiva. Na provisória única (PU) cada
+  /// definitiva filha aponta para um processo diferente; o vínculo é feito no
+  /// momento da averbação, não na cotação.
+  sigraId Int?
+
   currencyId String
   currency   Currency @relation(fields: [currencyId], references: [id], onDelete: Restrict)
 
@@ -1014,6 +1019,7 @@ model Endorsement {
   @@index([type, position])
   @@index([quoteId])
   @@index([issuedAt])
+  @@index([sigraId])
   @@map("endorsements")
 }
 
