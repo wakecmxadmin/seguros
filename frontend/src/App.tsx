@@ -22,7 +22,9 @@ import MonthlyBatches from '@/features/endorsements/MonthlyBatches';
 import Settings from '@/pages/Settings';
 import CashRequests from '@/features/finance/CashRequests';
 import Commissions from '@/features/finance/Commissions';
-import Reports from '@/features/reports/Reports';
+import { ReportsLayout } from '@/features/reports/ReportsLayout';
+import Rankings from '@/features/reports/Rankings';
+import SheetReport from '@/features/reports/SheetReport';
 import Alerts from '@/features/alerts/Alerts';
 import EndorsementPrint from '@/features/documents/EndorsementPrint';
 import EndorsementSelectionPrint from '@/features/documents/EndorsementSelectionPrint';
@@ -117,7 +119,12 @@ export default function App() {
               </Route>
 
               <Route element={<ProtectedRoute anyPermission={['report:production', 'report:ranking']} />}>
-                <Route path="/reports" element={<Reports />} />
+                <Route path="/reports" element={<ReportsLayout />}>
+                  <Route element={<ProtectedRoute permission="report:ranking" />}>
+                    <Route path="rankings" element={<Rankings />} />
+                  </Route>
+                  <Route path=":slug" element={<SheetReport />} />
+                </Route>
               </Route>
 
               <Route element={<ProtectedRoute anyPermission={['quote:list', 'endorsement:list', 'policy:list']} />}>

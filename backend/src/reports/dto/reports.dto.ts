@@ -39,3 +39,16 @@ export class RankingParamDto {
   @IsIn(RANKING_DIMENSIONS, { message: 'Ranking inválido.' })
   dimension: RankingDimension;
 }
+
+export const SHEET_SLUG_LIST = ['definitives', 'provisionals', 'production'] as const;
+export const SHEET_FORMATS = ['xlsx', 'csv', 'txt'] as const;
+
+export class SheetParamDto {
+  @IsIn(SHEET_SLUG_LIST, { message: 'Relatório inválido.' })
+  slug: (typeof SHEET_SLUG_LIST)[number];
+}
+
+export class SheetExportDto extends ReportFiltersDto {
+  @IsIn(SHEET_FORMATS, { message: 'Formato inválido. Use xlsx, csv ou txt.' })
+  format: (typeof SHEET_FORMATS)[number];
+}

@@ -157,7 +157,7 @@ export class ReportsService {
   }
 
   /** Período padrão: mês corrente até hoje. */
-  private period(filters: ReportFiltersDto) {
+  period(filters: ReportFiltersDto) {
     const now = new Date();
     const from = filters.from ?? `${day(now).slice(0, 8)}01`;
     const to = filters.to ?? day(now);

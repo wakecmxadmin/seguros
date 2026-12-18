@@ -7,19 +7,29 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 
-export type ExportFormat = 'pdf' | 'xlsx' | 'csv';
+export type ExportFormat = 'pdf' | 'xlsx' | 'csv' | 'txt';
 
 const OPTIONS: Array<{ format: ExportFormat; label: string; hint: string; Icon: typeof FileText }> = [
   { format: 'pdf', label: 'PDF', hint: 'para imprimir ou enviar', Icon: FileText },
   { format: 'xlsx', label: 'Excel (.xlsx)', hint: 'com números para somar', Icon: FileSpreadsheet },
   { format: 'csv', label: 'CSV', hint: 'para importar em outro sistema', Icon: Table2 },
+  { format: 'txt', label: 'Texto (.txt)', hint: 'colunas alinhadas, como no legado', Icon: FileText },
 ];
+
+const DEFAULT_FORMATS: ExportFormat[] = ['pdf', 'xlsx', 'csv'];
 
 /**
  * Pílula "Exportar" das listas: baixa a lista com os filtros ativos em PDF,
  * planilha ou CSV. Quem chama decide como gerar cada formato.
  */
-export function ExportMenu({ onExport }: { onExport: (format: ExportFormat) => Promise<void> | void }) {
+export function ExportMenu({
+  onExport,
+  formats = DEFAULT_FORMATS,
+}: {
+  onExport: (format: ExportFormat) => Promise<void> | void;
+  /** Formatos oferecidos; por padrão PDF, Excel e CSV. */
+  formats?: ExportFormat[];
+}) {
   const [busy, setBusy] = useState<ExportFormat | null>(null);
 
   async function run(format: ExportFormat) {
@@ -50,7 +60,7 @@ export function ExportMenu({ onExport }: { onExport: (format: ExportFormat) => P
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-[232px] rounded-2xl p-1.5">
-        {OPTIONS.map(({ format, label, hint, Icon }) => (
+        {OPTIONS.filter((o) => formats.includes(o.format)).map(({ format, label, hint, Icon }) => (
           <DropdownMenuItem key={format} className="rounded-full px-3" onSelect={() => void run(format)}>
             <Icon />
             <span className="flex-1">{label}</span>

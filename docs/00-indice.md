@@ -26,6 +26,7 @@ Nenhum dado foi criado, alterado ou removido durante o mapeamento.
 | [19-legado-validacoes.md](19-legado-validacoes.md) | Fórmulas e comportamentos conferidos contra dados reais — rodada 1 (rankings, numerário de importação, defaults) e rodada 2 (exportação, posições reais, saldo, IRB/NF/comissões, cartas de protesto) |
 | [20-legado-inventario-acoes.md](20-legado-inventario-acoes.md) | Todos os botões/ações de 81 telas: condição de exibição, método, endpoint (leitura × escrita) |
 | [21-sigra-integracao-seguro.md](21-sigra-integracao-seguro.md) | Integração SIGRA → seguro: o que o seguro precisa × de onde vem no SIGRA, status e rodadas de queries |
+| [22-planilhas-operacionais.md](22-planilhas-operacionais.md) | Planilhas do setor (definitivas, produção, controle mensal): colunas, fórmulas confirmadas, regras de negócio e perguntas em aberto — documento vivo |
 | [SIGRA_DB.md](SIGRA_DB.md) | Schema, tabelas e conexão do banco externo `sigraweb` (SIGRA) |
 
 ## Stack alvo (mesmo padrão dos demais projetos em `dev/wake`)

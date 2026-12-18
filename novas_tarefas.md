@@ -1,8 +1,8 @@
 # Tarefas
 
-`***************-----` **74%**
+`**************------` **70%**
 
-**Total:** 69  ·  **Pendentes:** 18  ·  **Feitas (aguardando fechamento):** 17  ·  **Concluídas:** 34
+**Total:** 79  ·  **Pendentes:** 24  ·  **Feitas (aguardando fechamento):** 21  ·  **Concluídas:** 34
 
 ---
 
@@ -49,6 +49,38 @@
   **todo processo com impostos (DI)** — o outro exemplo (processo 1901475) foi descrito como "cliente
   sem impostos" e não teve essa ressalva. Sem essa resposta não dá pra saber se é uma flag no cadastro
   do parceiro (`partners`) ou uma regra automática por tipo de processo.
+
+### Relatórios e planilhas do setor (réplica do legado) — 18/12/2026
+
+Contexto: o foco do sistema passou a ser automação e centralização do trabalho do setor
+(`docs/22-planilhas-operacionais.md`). Os relatórios do legado ficam em tela no formato mais próximo
+possível do Excel, com exportação para xlsx, csv e txt.
+
+- [ ] **74.** **Grade estilo Excel (`DataGrid`)** reutilizável: cabeçalho fixo, numeração de linhas,
+  ordenar por coluna, filtro por coluna, navegação por teclado, seleção de células, Ctrl+C colando no
+  Excel, linha de totais fixa.
+  — 18/12/2026: **implementado** em `components/ui/data-grid.tsx` (sem biblioteca: ordenar, filtro por
+  valores estilo Excel, redimensionar colunas, seleção por mouse/teclado, Ctrl+C, barra com
+  soma/média/contagem), compila e empacota. **Falta validar no navegador** — o navegador de testes não
+  conectou nesta sessão.
+- [x] **75.** **Relatórios definidos por configuração**: uma lista de colunas gera a tela e os arquivos
+  xlsx/csv/txt (o arquivo sai igual à tela). Endpoints `/reports/sheets/:slug`.
+- [x] **76.** **Relação de Embarques (definitivas)** — 18 colunas do `RelatorioFinanceiro_Fidcargo`,
+  importação e exportação, com o cabeçalho do relatório (Segurado, Seguradora, Apólice, Movimento).
+- [x] **77.** **Planilha de Produção no layout do legado** (16 colunas na ordem do `RelatorioProducao`),
+  preenchendo as colunas que o legado deixa zeradas (A Pagar R$, Dif R$, % de Rentabilidade).
+- [x] **78.** **Provisórias** — tela e exportação `.txt` no layout do arquivo `Provisória(s)`.
+- [ ] **79.** **Navegação de relatórios**: `/reports/:slug` com lista lateral agrupada
+  (Operacionais · Gerenciais · Controle mensal) no lugar das abas.
+  — 18/12/2026: **implementado** (`ReportsLayout` com filtros compartilhados, `SheetReport`, `Rankings`;
+  a aba Produção saiu dos Rankings). **Falta validar no navegador.**
+- [ ] **80.** **Importar `.xls`/`.csv` do legado e comparar** com o que o sistema calcula, destacando as
+  linhas divergentes. Serve de validação das fórmulas e de apoio à migração.
+- [ ] **81.** **Planilha de controle mensal** (profit por mês) — aguardando a Tathy enviar o modelo.
+- [ ] **82.** **Cotação com menos abas**: de 6 para 3 áreas (Dados · Valores · Comunicação/documentos),
+  campos menores e agrupados, resumo do prêmio sempre visível.
+- [ ] **83.** **Vínculo com o SIGRA só no fim do ciclo**: o processo nasce vazio e o painel SIGRA passa
+  a aparecer na definitiva (BL, CE Mercante, invoice, packing list, documentos).
 
 ### Próximos passos
 

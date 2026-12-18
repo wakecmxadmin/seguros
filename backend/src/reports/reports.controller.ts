@@ -1,7 +1,8 @@
 import { Controller, Get, Param, Query, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { ReportsService } from './reports.service';
-import { RankingParamDto, ReportFiltersDto } from './dto/reports.dto';
+import { RankingParamDto, ReportFiltersDto, SheetExportDto, SheetParamDto } from './dto/reports.dto';
+import { ReportSheetsService } from './sheets/report-sheets.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
@@ -18,7 +19,46 @@ function sendFile(res: Response, file: { filename: string; buffer: Buffer }) {
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 @Controller('reports')
 export class ReportsController {
-  constructor(private reports: ReportsService) {}
+  constructor(
+    private reports: ReportsService,
+    private sheets: ReportSheetsService,
+  ) {}
+
+  // -------------------------------------------------------------------------
+  // Relatórios em formato de planilha (tela e arquivos saem da mesma definição)
+  // -------------------------------------------------------------------------
+
+  /** Lista dos relatórios disponíveis, para a navegação. */
+  @RequirePermissions('report:production')
+  @Get('sheets')
+  sheetCatalog() {
+    return this.sheets.catalog();
+  }
+
+  @RequirePermissions('report:production')
+  @Get('sheets/:slug')
+  sheet(
+    @Param() { slug }: SheetParamDto,
+    @Query() filters: ReportFiltersDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.sheets.build(slug, filters, user);
+  }
+
+  @RequirePermissions('report:export')
+  @Get('sheets/:slug/export')
+  async sheetExport(
+    @Param() { slug }: SheetParamDto,
+    @Query() { format, ...filters }: SheetExportDto,
+    @CurrentUser() user: AuthenticatedUser,
+    @Res() res: Response,
+  ) {
+    const file = await this.sheets.file(slug, filters, user, format);
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    res.send(file.buffer);
+  }
+
 
   /** Planilha de Produção — uma linha por definitiva do período. */
   @RequirePermissions('report:production')

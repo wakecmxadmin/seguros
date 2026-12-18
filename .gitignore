@@ -15,3 +15,6 @@ backend/certs/
 backend/prisma/data/
 docs/legado-parceiros.json
 legado-parceiros.json
+
+# Planilhas/relatórios reais do legado usados como referência (dados de clientes — nunca commitar).
+docs/samples/
