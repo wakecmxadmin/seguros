@@ -1,4 +1,5 @@
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import helmet from 'helmet';
@@ -6,8 +7,12 @@ import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
   const config = app.get(ConfigService);
+
+  // Importação do relatório mensal (milhares de linhas) e relatórios em PDF/Excel
+  // enviados em base64 passam do limite padrão de 100 kb.
+  app.useBodyParser('json', { limit: '25mb' });
 
   app.use(helmet());
   app.use(cookieParser());

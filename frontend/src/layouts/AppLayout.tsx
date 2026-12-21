@@ -8,6 +8,8 @@ import {
   CalendarCheck,
   Library,
   Receipt,
+  ClipboardCheck,
+  Upload,
   Settings,
   UserRound,
   Ship,
@@ -76,6 +78,18 @@ const NAV: NavGroup[] = [
     items: [
       { label: 'Numerário', to: '/cash-requests', icon: Wallet, permission: 'cash_request:create' },
       { label: 'Comissões', to: '/commissions', icon: Receipt, permission: 'commission:list' },
+      {
+        label: 'Importar comissões',
+        to: '/commission-import',
+        icon: Upload,
+        permission: 'commission_import:list',
+      },
+      {
+        label: 'Fechar comissões',
+        to: '/commission-closing',
+        icon: ClipboardCheck,
+        permission: 'commission_closing:list',
+      },
       {
         label: 'Relatórios',
         to: '/reports',

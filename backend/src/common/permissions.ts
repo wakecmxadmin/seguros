@@ -78,6 +78,12 @@ export const PERMISSIONS = {
     'message:send': 'Enviar mensagem por e-mail a partir de um processo',
     'gmail:connect': 'Conectar ou desconectar a própria conta Gmail',
   },
+  sales_commissions: {
+    'commission_import:list': 'Consultar importações do relatório mensal, linhas pendentes e divergências de taxa',
+    'commission_import:manage': 'Importar o relatório mensal, vincular linhas a clientes e excluir importações',
+    'commission_closing:list': 'Consultar o fechamento de comissões (sem esta permissão de gestão, só as próprias)',
+    'commission_closing:manage': 'Ver o fechamento de todos os comerciais, aprovar, pagar, desfazer e enviar relatórios',
+  },
   sigra: {
     'sigra:read': 'Consultar dados do processo no SIGRA (documentos, valores, câmbio)',
   },

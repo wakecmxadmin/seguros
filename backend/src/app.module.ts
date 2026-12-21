@@ -24,6 +24,7 @@ import { StorageModule } from './storage/storage.module';
 import { GmailModule } from './gmail/gmail.module';
 import { CommunicationsModule } from './communications/communications.module';
 import { SigraModule } from './sigra/sigra.module';
+import { SalesCommissionsModule } from './sales-commissions/sales-commissions.module';
 
 @Module({
   imports: [
@@ -52,6 +53,7 @@ import { SigraModule } from './sigra/sigra.module';
     GmailModule,
     CommunicationsModule,
     SigraModule,
+    SalesCommissionsModule,
   ],
 })
 export class AppModule {}

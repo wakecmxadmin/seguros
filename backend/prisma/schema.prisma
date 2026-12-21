@@ -62,6 +62,7 @@ model User {
   auditLogs      AuditLog[]
   sentMessages   Message[]
   gmailAccount   GmailAccount?
+  salesAgent     SalesAgent?
 
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
@@ -1417,4 +1418,338 @@ model GmailAccount {
   updatedAt DateTime @updatedAt
 
   @@map("gmail_accounts")
+}
+
+
+// ===========================================================================
+// Comissionamento dos comerciais (tarefas 84–91)
+//
+// Clone das telas Importação e Fechamento do "Coomex Hub" (Lovable). Não confundir
+// com `Commission`, que é a intermediação de negócios das averbações.
+// Percentuais são frações (0,199 = 19,9 %). Valores importados guardam seis casas
+// para o recálculo bater centavo a centavo com o legado.
+// ===========================================================================
+
+enum SalesCommissionTier {
+  FINDER
+  CONSULTANT
+  MANAGER
+  DIRECTOR
+}
+
+/// calculada → aprovada → paga.
+enum SalesCommissionStatus {
+  CALCULATED
+  APPROVED
+  PAID
+}
+
+enum SalesImportStatus {
+  PROCESSING
+  PENDING_LINK
+  COMPLETED
+  ERROR
+}
+
+/// "Comercial" do legado: quem recebe a comissão.
+model SalesAgent {
+  id         String              @id @default(uuid())
+  fullName   String
+  /// Apelido de exibição; vazio = primeiro nome.
+  firstName  String?
+  tier       SalesCommissionTier
+  /// Aceita vários e-mails separados por ";".
+  email      String?
+  phone      String?
+  cpf        String?
+  /// Dados da nota fiscal emitida pelo comercial.
+  invoiceLegalName String?
+  invoiceCnpj      String?
+  bank        String?
+  agency      String?
+  account     String?
+  accountType String?
+  pixKey      String?
+  pixType     String?
+  active       Boolean  @default(true)
+  registeredAt DateTime @default(now()) @db.Date
+
+  /// Usuário do sistema que enxerga só as próprias comissões.
+  userId String? @unique
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  /// UUID no Coomex Hub (Lovable), para a carga e a conferência de paridade.
+  legacyId String? @unique
+
+  entries         SalesCommissionEntry[]
+  dispatches      SalesCommissionDispatch[]
+  finderClients     SalesClient[] @relation("SalesClientFinder")
+  consultantClients SalesClient[] @relation("SalesClientConsultant")
+  managerClients    SalesClient[] @relation("SalesClientManager")
+  directorClients   SalesClient[] @relation("SalesClientDirector")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tier, active])
+  @@map("sales_agents")
+}
+
+/// Apólice mínima: só a taxa de compra, usada na conferência de divergência.
+model SalesPolicy {
+  id            String    @id @default(uuid())
+  insurer       String
+  policyNumber  String?
+  /// Taxa paga à seguradora (fração).
+  purchaseRate  Decimal?  @db.Decimal(20, 6)
+  loadingPercent Decimal  @default(0) @db.Decimal(20, 6)
+  validFrom     DateTime? @db.Date
+  validTo       DateTime? @db.Date
+  active        Boolean   @default(true)
+  legacyId      String?   @unique
+
+  clients SalesClient[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("sales_policies")
+}
+
+model SalesClient {
+  id   String  @id @default(uuid())
+  name String
+  cnpj String?
+  /// Como o cliente aparece escrito no relatório mensal (aprendido ao vincular linhas).
+  reportName String?
+
+  policyId String?
+  policy   SalesPolicy? @relation(fields: [policyId], references: [id], onDelete: SetNull)
+
+  /// Taxa vendida ao cliente (fração).
+  soldRate Decimal? @db.Decimal(20, 6)
+
+  finderId     String?
+  finder       SalesAgent? @relation("SalesClientFinder", fields: [finderId], references: [id], onDelete: SetNull)
+  consultantId String?
+  consultant   SalesAgent? @relation("SalesClientConsultant", fields: [consultantId], references: [id], onDelete: SetNull)
+  managerId    String?
+  manager      SalesAgent? @relation("SalesClientManager", fields: [managerId], references: [id], onDelete: SetNull)
+  directorId   String?
+  director     SalesAgent? @relation("SalesClientDirector", fields: [directorId], references: [id], onDelete: SetNull)
+
+  /// Exceção FRESNOMAQ: sem teto de 5 % e % do Finder sobre o prêmio líquido.
+  capExempt Boolean @default(false)
+
+  active       Boolean  @default(true)
+  /// A partir de 01/09/2026 o cliente é elegível à comissão livre.
+  registeredAt DateTime @default(now()) @db.Date
+  notes        String?
+  legacyId     String?  @unique
+
+  rules     SalesCommissionRule[]
+  movements SalesCommissionMovement[]
+  entries   SalesCommissionEntry[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([cnpj])
+  @@index([active])
+  @@map("sales_clients")
+}
+
+/// Percentuais por cliente; vale a de `validFrom` mais recente.
+model SalesCommissionRule {
+  id       String      @id @default(uuid())
+  clientId String
+  client   SalesClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  validFrom DateTime @default(now()) @db.Date
+
+  pctFinder     Decimal @default(0) @db.Decimal(20, 6)
+  pctConsultant Decimal @default(0) @db.Decimal(20, 6)
+  pctManager    Decimal @default(0) @db.Decimal(20, 6)
+  pctDirector   Decimal @default(0) @db.Decimal(20, 6)
+
+  /// Rateio da comissão livre (soma 1; zerado = rateio automático entre os vinculados).
+  freePctFinder     Decimal @default(0) @db.Decimal(20, 6)
+  freePctConsultant Decimal @default(0) @db.Decimal(20, 6)
+  freePctManager    Decimal @default(0) @db.Decimal(20, 6)
+  freePctDirector   Decimal @default(0) @db.Decimal(20, 6)
+  freeFixedValue    Decimal? @db.Decimal(20, 6)
+
+  referenceRate Decimal? @db.Decimal(20, 6)
+
+  legacyId String? @unique
+
+  createdAt DateTime @default(now())
+
+  @@index([clientId, validFrom])
+  @@map("sales_commission_rules")
+}
+
+/// Parâmetros chave/valor: `tax_percent`, `minimum_rate`, `import_column_mapping`.
+model SalesCommissionSetting {
+  key       String   @id
+  value     String?
+  updatedAt DateTime @updatedAt
+
+  @@map("sales_commission_settings")
+}
+
+/// Dados da empresa no cabeçalho dos relatórios de comissão (linha única).
+model SalesCompanyProfile {
+  id                String  @id @default(uuid())
+  legalName         String?
+  tradeName         String?
+  cnpj              String?
+  stateRegistration String?
+  address           String?
+  zipCode           String?
+  city              String?
+  state             String?
+  phone             String?
+  email             String?
+  website           String?
+  contactPerson     String?
+  /// URL (ou data URL) do logotipo.
+  logoUrl           String?
+
+  updatedAt DateTime @updatedAt
+
+  @@map("sales_company_profile")
+}
+
+/// Um relatório mensal de cargas averbadas enviado pelo setor.
+model SalesCommissionImport {
+  id          String            @id @default(uuid())
+  /// Sempre dia 1 do mês.
+  competence  DateTime          @db.Date
+  fileName    String?
+  taxApplied  Decimal?          @db.Decimal(20, 6)
+  totalRows   Int               @default(0)
+  linkedRows  Int               @default(0)
+  pendingRows Int               @default(0)
+  status      SalesImportStatus @default(PROCESSING)
+  importedById String?
+
+  movements SalesCommissionMovement[]
+
+  createdAt DateTime @default(now())
+
+  @@index([competence])
+  @@map("sales_commission_imports")
+}
+
+/// Uma linha (processo) do relatório mensal.
+model SalesCommissionMovement {
+  id       String                @id @default(uuid())
+  importId String
+  import   SalesCommissionImport @relation(fields: [importId], references: [id], onDelete: Cascade)
+  competence DateTime @db.Date
+
+  process    String?
+  partner    String?
+  definitive String?
+  reference  String?
+  /// Nome do cliente como veio no arquivo.
+  clientNameInFile String?
+  clientId   String?
+  client     SalesClient? @relation(fields: [clientId], references: [id], onDelete: SetNull)
+
+  negotiatedRate       Decimal? @db.Decimal(20, 6)
+  insurerFxRate        Decimal? @db.Decimal(20, 6)
+  receiptFxRate        Decimal? @db.Decimal(20, 6)
+  clientPremiumUsd     Decimal? @db.Decimal(20, 6)
+  clientPremiumBrl     Decimal? @db.Decimal(20, 6)
+  insurerPayableUsd    Decimal? @db.Decimal(20, 6)
+  /// "A Pagar Seguradora USD AGRAVO".
+  insurerPayableUsdLoaded Decimal? @db.Decimal(20, 6)
+  payableBrl           Decimal? @db.Decimal(20, 6)
+  diffUsd              Decimal? @db.Decimal(20, 6)
+  businessIntermediation Decimal? @db.Decimal(20, 6)
+  /// "Profit" (coluna Dif R$ do legado): base bruta da comissão percentual.
+  profitBrl            Decimal? @db.Decimal(20, 6)
+  insuredValue         Decimal? @db.Decimal(20, 6)
+  profitabilityPct     Decimal? @db.Decimal(20, 6)
+  /// Prêmio USD ÷ taxa negociada.
+  cargoValueUsd        Decimal? @db.Decimal(20, 6)
+
+  entries SalesCommissionEntry[]
+
+  createdAt DateTime @default(now())
+
+  @@index([importId])
+  @@index([competence])
+  @@index([clientId])
+  @@index([clientId, competence])
+  @@map("sales_commission_movements")
+}
+
+/// Comissão de um comercial sobre um processo.
+model SalesCommissionEntry {
+  id         String @id @default(uuid())
+  movementId String
+  movement   SalesCommissionMovement @relation(fields: [movementId], references: [id], onDelete: Cascade)
+  competence DateTime @db.Date
+
+  clientId String?
+  client   SalesClient? @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  agentId  String?
+  agent    SalesAgent?  @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  tier     SalesCommissionTier?
+
+  grossBase         Decimal @default(0) @db.Decimal(20, 6)
+  taxPercent        Decimal @default(0) @db.Decimal(20, 6)
+  netBase           Decimal @default(0) @db.Decimal(20, 6)
+  appliedPercent    Decimal @default(0) @db.Decimal(20, 6)
+  percentValue      Decimal @default(0) @db.Decimal(20, 6)
+  excessBase        Decimal @default(0) @db.Decimal(20, 6)
+  freeValue         Decimal @default(0) @db.Decimal(20, 6)
+  total             Decimal @default(0) @db.Decimal(20, 6)
+
+  status SalesCommissionStatus @default(CALCULATED)
+
+  createdAt DateTime @default(now())
+
+  @@index([competence])
+  @@index([competence, agentId])
+  @@index([movementId])
+  @@index([agentId, competence])
+  @@map("sales_commission_entries")
+}
+
+/// Estado do fechamento de uma competência. Sem registro = "calculada".
+model SalesCommissionClosing {
+  id         String                @id @default(uuid())
+  competence DateTime              @unique @db.Date
+  status     SalesCommissionStatus @default(CALCULATED)
+
+  approvedById   String?
+  approvedByName String?
+  approvedAt     DateTime?
+  paidById       String?
+  paidByName     String?
+  paidAt         DateTime?
+  notes          String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("sales_commission_closings")
+}
+
+/// Histórico de envios do relatório individual por e-mail.
+model SalesCommissionDispatch {
+  id         String     @id @default(uuid())
+  competence DateTime   @db.Date
+  agentId    String
+  agent      SalesAgent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  email      String
+  sentById   String?
+  sentAt     DateTime   @default(now())
+
+  @@index([competence, agentId])
+  @@map("sales_commission_dispatches")
 }

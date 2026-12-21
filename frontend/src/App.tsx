@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
@@ -22,6 +22,11 @@ import MonthlyBatches from '@/features/endorsements/MonthlyBatches';
 import Settings from '@/pages/Settings';
 import CashRequests from '@/features/finance/CashRequests';
 import Commissions from '@/features/finance/Commissions';
+import { Loading } from '@/components/ui/states';
+
+// Carregadas sob demanda: trazem jspdf, xlsx e recharts, que o resto do sistema não usa.
+const CommissionImport = lazy(() => import('@/features/sales-commissions/CommissionImport'));
+const CommissionClosing = lazy(() => import('@/features/sales-commissions/CommissionClosing'));
 import { ReportsLayout } from '@/features/reports/ReportsLayout';
 import Rankings from '@/features/reports/Rankings';
 import SheetReport from '@/features/reports/SheetReport';
@@ -116,6 +121,28 @@ export default function App() {
 
               <Route element={<ProtectedRoute permission="commission:list" />}>
                 <Route path="/commissions" element={<Commissions />} />
+              </Route>
+
+              <Route element={<ProtectedRoute permission="commission_import:list" />}>
+                <Route
+                  path="/commission-import"
+                  element={
+                    <Suspense fallback={<Loading />}>
+                      <CommissionImport />
+                    </Suspense>
+                  }
+                />
+              </Route>
+
+              <Route element={<ProtectedRoute permission="commission_closing:list" />}>
+                <Route
+                  path="/commission-closing"
+                  element={
+                    <Suspense fallback={<Loading />}>
+                      <CommissionClosing />
+                    </Suspense>
+                  }
+                />
               </Route>
 
               <Route element={<ProtectedRoute anyPermission={['report:production', 'report:ranking']} />}>

@@ -48,6 +48,33 @@ export class MailService {
     });
   }
 
+  /**
+   * Envio com HTML próprio e anexos opcionais — usado pelo comissionamento, cujos
+   * e-mails têm layout e conteúdo próprios (relatório em PDF/Excel, resumo ao financeiro).
+   * Sem SMTP configurado, apenas registra em log e devolve `simulated`.
+   */
+  async sendRaw(
+    to: string,
+    subject: string,
+    html: string,
+    attachments: { filename: string; content: Buffer; contentType: string }[] = [],
+  ): Promise<{ sent: boolean; simulated: boolean }> {
+    if (!this.transporter) {
+      this.logger.log(
+        `[e-mail simulado] to=${to} subject="${subject}" anexos=${attachments.map((a) => a.filename).join(',') || '-'}`,
+      );
+      return { sent: true, simulated: true };
+    }
+    await this.transporter.sendMail({
+      from: this.config.get<string>('SMTP_FROM'),
+      to,
+      subject,
+      html,
+      attachments,
+    });
+    return { sent: true, simulated: false };
+  }
+
   private layout(title: string, body: string) {
     const year = new Date().getFullYear();
     return `

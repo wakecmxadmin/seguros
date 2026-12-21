@@ -2,7 +2,7 @@
 
 `**************------` **70%**
 
-**Total:** 79  ·  **Pendentes:** 24  ·  **Feitas (aguardando fechamento):** 21  ·  **Concluídas:** 34
+**Total:** 87  ·  **Pendentes:** 26  ·  **Feitas (aguardando fechamento):** 27  ·  **Concluídas:** 34
 
 ---
 
@@ -81,6 +81,42 @@ possível do Excel, com exportação para xlsx, csv e txt.
   campos menores e agrupados, resumo do prêmio sempre visível.
 - [ ] **83.** **Vínculo com o SIGRA só no fim do ciclo**: o processo nasce vazio e o painel SIGRA passa
   a aparecer na definitiva (BL, CE Mercante, invoice, packing list, documentos).
+
+### Clone das telas Importação e Fechamento do Coomex Hub (comissionamento) — 21/12/2026
+
+Contexto: o setor de seguros criou, no Lovable (`../coomexhub`), um sistema de comissionamento dos
+comerciais (Finder, Consultor, Gestor, Diretor) a partir do relatório mensal de cargas averbadas.
+Vamos clonar **só** as telas *Importação* e *Fechamento*, o mais fiéis possível. Os cadastros de apoio
+(clientes, comerciais, regras, apólices) entram como tabelas mínimas, sem tela. Módulo do backend:
+`sales-commissions`; tabelas `SalesCommission*` (o `Commission` existente é outra coisa: intermediação
+nas averbações). **Fora desta rodada:** lançamento de contas a pagar no Nibo (token expirado no legado).
+
+- [ ] **84.** **Schema Prisma + migration** das tabelas de comissionamento: importações, movimentos,
+  comissões, fechamentos, envios de relatório, e os cadastros de apoio (clientes, comerciais, regras,
+  apólices, parâmetros, dados da empresa).
+
+- [x] **85.** **Motor de cálculo no backend** (porte de `calculo.ts`/`regras.ts`): comissão percentual,
+  comissão livre, exceção FRESNOMAQ (sem teto e Finder sobre o prêmio), conferência de taxa de apólice.
+  Com testes portados de `calculo.test.ts`.
+
+- [x] **86.** **API da Importação**: importar movimentos (vínculo por CNPJ → nome no relatório →
+  prefixo), listar pendências, vincular linha, divergências de taxa, listar e excluir importações,
+  mapeamento de colunas salvo, bloqueio de competência travada.
+
+- [x] **87.** **API do Fechamento**: comissões da competência (admin vê tudo; consultor só as próprias),
+  aprovar/pagar/desfazer, visão anual do consultor, relatório por e-mail com links, resumo ao financeiro.
+
+- [x] **88.** **Permissões e menu**: slugs `commission_import:*` e `commission_closing:*`, vínculo
+  usuário ↔ comercial, itens no menu Financeiro.
+
+- [x] **89.** **Tela Importação** (frontend): 4 abas (Nova importação, Linhas não identificadas,
+  Divergências de taxa, Relatórios importados), upload .xlsx/.xls, mapeamento de colunas, modelo de planilha.
+
+- [x] **90.** **Tela Fechamento** (frontend): visão do admin (status, tabela por comercial, detalhe,
+  PDF/Excel, e-mail, aprovar/pagar/desfazer) e visão anual do consultor.
+
+- [ ] **91.** **Carga dos dados de apoio** a partir do Lovable (queries rodadas pelo usuário) e
+  **conferência de paridade**: mesma competência, mesmos totais por comercial nos dois sistemas.
 
 ### Próximos passos
 
